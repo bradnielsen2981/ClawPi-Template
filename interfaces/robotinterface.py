@@ -85,7 +85,7 @@ class SilentSound():
     Stands in for the voice agent if it can't be loaded. It has the same basic methods, so calls like
     ROBOT.SOUND.say("Hello") keep working; say() prints the message instead of speaking it.
     """
-    def say(self, message, block=False):
+    def say(self, message, block=False, voice=None):
         print(f"[sound off] {message}")
     def load_mp3(self, song): pass
     def play_music(self, times=-1): pass
@@ -93,6 +93,8 @@ class SilentSound():
     def unpause_music(self): pass
     def stop_music(self): pass
     def set_volume(self, v=0.8): pass
+    def get_volume(self): return None
+    def stop_speaking(self): pass
     def start_listening(self, *args, **kwargs): print("[sound off] can't listen, the voice agent didn't start")
     def stop_listening(self): pass
     def stop(self): pass

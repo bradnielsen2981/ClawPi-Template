@@ -72,7 +72,17 @@ STT_MODEL = 'whisper-1'
 # --- Offline backups (used when they are installed) -------------------------------------------
 OLLAMA_URL = 'http://localhost:11434/v1'   # Ollama's OpenAI-style endpoint
 OLLAMA_MODEL = 'qwen3:1.7b'                # Hiwonder's suggested offline model
-PIPER_VOICE = '/home/ubuntu/.local/share/piper/en_GB-alan-medium.onnx'  # Piper voice file (.onnx + .onnx.json)
+PIPER_DIR = '/home/ubuntu/.local/share/piper'   # Piper voice files (.onnx + .onnx.json). More voices:
+#   python3 -m piper.download_voices --download-dir /home/ubuntu/.local/share/piper en_US-lessac-medium
+#   (all the voices: https://huggingface.co/rhasspy/piper-voices)
+PIPER_VOICE = os.path.join(PIPER_DIR, 'en_GB-alan-medium.onnx')  # The voice used until another is chosen
+PIPER_VOICE_FILE = '/home/ubuntu/.config/clawpi/piper_voice'     # Remembers the chosen voice (set_piper_voice)
+# What each voice sounds like, for the dashboard (the voice files only say the language and country)
+PIPER_VOICE_NOTES = {
+    'alan': 'British male', 'alba': 'Scottish female', 'cori': 'British female',
+    'jenny_dioco': 'British female', 'northern_english_male': 'Northern English male',
+    'southern_english_female': 'Southern English female', 'lessac': 'American female', 'ryan': 'American male',
+}
 VOSK_MODEL = '/home/ubuntu/.local/share/vosk/vosk-model-small-en-us-0.15'
 ESPEAK_VOICE = 'en-gb'
 
@@ -111,6 +121,11 @@ def chunk_level(chunk):
     """Loudness (RMS) of a chunk of 16 bit samples. Quiet room ~100-400, talking ~1000-5000, clap 8000+."""
     samples = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
     return float(np.sqrt(np.mean(samples * samples))) if samples.size else 0.0
+
+def fix_misheard_numbers(text):
+    """Speech to text often hears "two seconds" as "to seconds" or "too seconds": puts the "two" back."""
+    return re.sub(r'\b(to|too)\s+(?=(seconds?|secs?|metres?|meters?|centimetres?|centimeters?|cm|degrees?)\b)',
+                  'two ', text)
 
 def parse_number(text, default=None):
     """First number in text, digits or words: '2.5 seconds' -> 2.5, 'two seconds' -> 2, 'half a metre' -> 0.5."""
@@ -218,6 +233,9 @@ class VoiceAgentInterface():
         self._speaking = threading.Event()
         self._sound_processes = []  # The aplay (and ffmpeg) processes playing right now
         self._sound_lock = threading.Lock()
+        self.piper_voice = self._load_piper_choice()  # Which Piper voice to speak with (see set_piper_voice)
+        self._piper = None                            # (path, loaded PiperVoice): kept so each sentence is quick
+        self._piper_lock = threading.Lock()
         threading.Thread(target=self._speech_loop, daemon=True, name='voice-speech').start()
 
         # Listening
@@ -233,6 +251,9 @@ class VoiceAgentInterface():
         self.last_reply = ''
         self.last_chip_command = None     # The newest built-in command word code, e.g. (0x01, 0x00)
         self.history = deque(maxlen=20)   # [{'time', 'heard', 'reply', 'actions'}] newest last
+        self.transcript = deque(maxlen=30) # Everything heard, as soon as it is heard: [{'n', 'time', 'heard', 'reply'}]
+        self._heard_count = 0             # Numbers the transcript lines, so the dashboard knows which are new
+        self.state = 'off'                # What the listening thread is doing (shown on the dashboard)
         self.on_wake = None               # Callbacks, see start_listening()
         self.on_heard = None
         self.on_loud_sound = None
@@ -451,20 +472,22 @@ class VoiceAgentInterface():
 
     #-------------------------------------------
     # Speaking (text to speech)
-    def say(self, text, block=False):
+    def say(self, text, block=False, voice=None):
         """
         Speaks text out loud. Sentences are spoken in order, in the background.
 
         Args:
             text (str): What to say.
             block (bool, optional): True waits until it has been said.
+            voice (str, optional): 'openai', 'piper' or 'espeak-ng' to use that voice. None uses the best one
+                                   available (OpenAI if there is an API key, then Piper, then espeak-ng).
         """
         text = str(text or '').strip()
         if not text:
             return
         done = threading.Event()
         self._speaking.set()
-        self._speech_queue.put((text, done))
+        self._speech_queue.put((text, done, voice))
         if block:
             done.wait()
 
@@ -483,10 +506,10 @@ class VoiceAgentInterface():
 
     def _speech_loop(self):
         while True:
-            text, done = self._speech_queue.get()
+            text, done, voice = self._speech_queue.get()
             try:
                 self.logger.info(f"say: {text}")
-                path = self._synthesise(text)
+                path = self._synthesise(text, voice)
                 if path:
                     self.play_sound(path, block=True)
                     os.remove(path)
@@ -500,10 +523,11 @@ class VoiceAgentInterface():
                 if self._speech_queue.empty():
                     self._speaking.clear()
 
-    def _synthesise(self, text):
-        """Turns text into a temporary WAV file with the best voice available. Returns its path, or None."""
+    def _synthesise(self, text, voice=None):
+        """Turns text into a temporary WAV file with the best voice available (or the one asked for, if it can be
+        used). Returns its path, or None."""
         path = tempfile.NamedTemporaryFile(suffix='.wav', delete=False).name
-        client = self._openai()
+        client = self._openai() if voice in (None, 'openai') else None
         if client:
             try:
                 audio = client.audio.speech.create(model=TTS_MODEL, voice=TTS_VOICE, input=text, response_format='wav')
@@ -512,11 +536,17 @@ class VoiceAgentInterface():
                 return path
             except Exception as e:
                 self.logger.warning(f"OpenAI voice failed, using a backup voice: {e}")
-        if self._piper_available():
-            result = subprocess.run([sys.executable, '-m', 'piper', '--model', PIPER_VOICE, '--output_file', path],
-                                    input=text, text=True, capture_output=True)
-            if result.returncode == 0:
+        if voice in (None, 'openai', 'piper') and self._piper_available():
+            try:
+                with self._piper_lock:
+                    if not self._piper or self._piper[0] != self.piper_voice:
+                        from piper import PiperVoice
+                        self._piper = (self.piper_voice, PiperVoice.load(self.piper_voice))
+                    with wave.open(path, 'wb') as wav:
+                        self._piper[1].synthesize_wav(text, wav)
                 return path
+            except Exception as e:
+                self.logger.warning(f"Piper voice failed, using espeak-ng: {e}")
         if has_program('espeak-ng'):
             subprocess.run(['espeak-ng', '-v', ESPEAK_VOICE, '-s', '150', '-w', path, text])
             return path
@@ -527,10 +557,88 @@ class VoiceAgentInterface():
         if not hasattr(self, '_has_piper'):
             try:
                 import importlib.util
-                self._has_piper = importlib.util.find_spec('piper') is not None and os.path.exists(PIPER_VOICE)
+                self._has_piper = importlib.util.find_spec('piper') is not None
             except Exception:
                 self._has_piper = False
-        return self._has_piper
+        return self._has_piper and os.path.exists(self.piper_voice)
+
+    def list_piper_voices(self):
+        """
+        The Piper voices installed in PIPER_DIR.
+
+        Returns:
+            list: [{'name', 'language', 'accent', 'speaker', 'quality'}] sorted by language then name, e.g.
+                  {'name': 'en_GB-alan-medium', 'language': 'en_GB', 'accent': 'English (Great Britain)',
+                   'speaker': 'alan', 'quality': 'medium'}
+        """
+        voices = []
+        try:
+            files = sorted(f for f in os.listdir(PIPER_DIR) if f.endswith('.onnx'))
+        except OSError:
+            return voices
+        for file in files:
+            name = file[:-len('.onnx')]
+            config_path = os.path.join(PIPER_DIR, file + '.json')
+            if not os.path.exists(config_path):
+                continue # Piper can't use a voice without its .onnx.json
+            parts = name.split('-')
+            language, speaker, quality = (parts + ['', '', ''])[:3] if len(parts) >= 3 else (name, name, '')
+            accent = PIPER_VOICE_NOTES.get(speaker)
+            if not accent:
+                try:
+                    with open(config_path) as f:
+                        info = json.load(f).get('language', {})
+                    accent = ' '.join(filter(None, [info.get('name_english'),
+                                                    info.get('country_english') and f"({info['country_english']})"]))
+                except Exception:
+                    pass
+            accent = accent or language
+            voices.append({'name': name, 'language': language, 'accent': accent,
+                           'speaker': speaker.replace('_', ' '), 'quality': quality})
+        return sorted(voices, key=lambda v: (v['language'], v['name']))
+
+    def get_piper_voice(self):
+        """The name of the Piper voice in use, e.g. 'en_GB-alan-medium'."""
+        return os.path.basename(self.piper_voice)[:-len('.onnx')]
+
+    def set_piper_voice(self, name, save=True):
+        """
+        Chooses the Piper voice the robot speaks with (when it isn't using the OpenAI voice).
+
+        Args:
+            name (str): A voice from list_piper_voices(), e.g. 'en_US-lessac-medium'.
+            save (bool, optional): True remembers the choice next time the robot starts.
+
+        Returns:
+            bool: True if the voice was found.
+        """
+        name = os.path.basename(str(name or ''))
+        if name.endswith('.onnx'):
+            name = name[:-len('.onnx')]
+        path = os.path.join(PIPER_DIR, name + '.onnx')
+        if not name or not os.path.exists(path) or not os.path.exists(path + '.json'):
+            return False
+        self.piper_voice = path
+        self.logger.info(f"Piper voice: {name}")
+        if save:
+            try:
+                os.makedirs(os.path.dirname(PIPER_VOICE_FILE), exist_ok=True)
+                with open(PIPER_VOICE_FILE, 'w') as f:
+                    f.write(name)
+            except OSError as e:
+                self.logger.warning(f"Couldn't save the Piper voice choice: {e}")
+        return True
+
+    def _load_piper_choice(self):
+        """The voice saved by set_piper_voice(), or PIPER_VOICE."""
+        try:
+            with open(PIPER_VOICE_FILE) as f:
+                path = os.path.join(PIPER_DIR, os.path.basename(f.read().strip()) + '.onnx')
+            if os.path.exists(path) and os.path.exists(path + '.json'):
+                return path
+        except OSError:
+            pass
+        return PIPER_VOICE
 
     #-------------------------------------------
     # Microphone: recording and speech to text
@@ -715,6 +823,7 @@ class VoiceAgentInterface():
         mic = MicStream()
         try:
             while self.listening:
+                self.state = 'waiting for "Hello Hiwonder"' if self.wake_word else 'listening'
                 chunk = mic.read()
                 if not chunk:
                     self.logger.warning("The microphone stopped")
@@ -735,6 +844,7 @@ class VoiceAgentInterface():
                     if os.path.exists(WAKE_SOUND):
                         self.play_sound(WAKE_SOUND, block=True)  # "I'm here"
                     mic.flush()
+                    self.state = 'listening'
                     audio = self._record_sentence(mic, self.start_timeout)
                 elif level > 600 and not self.is_speaking() and not self.is_playing():
                     audio = self._record_sentence(mic, 0.5)
@@ -745,6 +855,7 @@ class VoiceAgentInterface():
                     self._handle_audio(audio)
                 # Don't hear our own voice: wait until the reply has been spoken, then throw that audio away
                 while self.listening and (self.is_speaking() or self.is_playing()):
+                    self.state = 'speaking'
                     time.sleep(0.05)
                 mic.flush()
         except Exception as e:
@@ -752,6 +863,7 @@ class VoiceAgentInterface():
         finally:
             mic.close()
             self.listening = False
+            self.state = 'off'
 
     def _chip_command(self, code):
         self.last_chip_command = code
@@ -768,6 +880,7 @@ class VoiceAgentInterface():
             return
         if os.path.exists(HEARD_SOUND):
             self.play_sound(HEARD_SOUND)
+        self.state = 'understanding'
         text = self.speech_to_text(audio)
         if not text:
             if self.describe_backends()['speech_to_text'] == 'none':
@@ -776,9 +889,13 @@ class VoiceAgentInterface():
         print(f"Voice agent heard: {text}")
         self.logger.info(f"heard: {text}")
         self.last_heard = text
+        self._heard_count += 1
+        line = {'n': self._heard_count, 'time': datetime.now().strftime('%H:%M:%S'), 'heard': text, 'reply': None}
+        self.transcript.append(line) # shown straight away; the reply is added when it is ready
         self._call(self.on_heard, text)
         if self.respond:
-            self.process_text(text, speak=True)
+            self.state = 'thinking'
+            line['reply'] = self.process_text(text, speak=True)
 
     def _call(self, callback, *args):
         """Runs a user callback without letting its errors stop the listening thread."""
@@ -873,6 +990,7 @@ class VoiceAgentInterface():
         for name, command in self.commands.items():
             if any(phrase in text for phrase in command.get('phrases', [])):
                 return [(name, {})]
+        text = fix_misheard_numbers(text)
         seconds = parse_number(re.search(r'([\w.]+(?: and a half)?)\s+seconds?', text).group(1), None) \
             if re.search(r'[\w.]+\s+seconds?', text) else None
         metres = None
@@ -1167,11 +1285,13 @@ class VoiceAgentInterface():
         Everything the dashboard might show.
 
         Returns:
-            dict: {'listening', 'speaking', 'sound_level', 'backends', 'last_heard', 'last_reply', 'history'}
+            dict: {'listening', 'state', 'speaking', 'sound_level', 'backends', 'last_heard', 'last_reply',
+                   'history', 'transcript'}
         """
-        return {'listening': self.listening, 'speaking': self.is_speaking(), 'sound_level': round(self.sound_level),
+        return {'listening': self.listening, 'state': self.state if self.listening else 'off',
+                'speaking': self.is_speaking(), 'sound_level': round(self.sound_level),
                 'backends': self.describe_backends(), 'last_heard': self.last_heard, 'last_reply': self.last_reply,
-                'history': list(self.history)}
+                'history': list(self.history), 'transcript': [dict(line) for line in self.transcript]}
 
 
 #---------------------------------------------

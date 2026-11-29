@@ -7,7 +7,7 @@
 # faces) lives in its own file in camera_detectors/ - add a new one there and it can be used here straight away.
 # Run inside the MentorPi container, where ROS 2 is available.
 
-import sys, os, time, threading, json
+import sys, os, re, time, threading, json, subprocess
 import cv2
 import numpy as np
 import yaml
@@ -26,6 +26,16 @@ from camera_detectors import Detector, DETECTOR_CLASSES, DETECTOR_NAMES, json_sa
 # A MentorPi ascamera depth camera publishes on '/ascamera/camera_publisher/rgb0/image' instead.
 RGB_IMAGE_TOPIC = '/image_raw'
 DEPTH_IMAGE_TOPIC = '/ascamera/camera_publisher/depth0/image_raw' # only with a fitted ascamera depth camera
+
+# Exposure: the camera can't take a frame faster than its exposure time. With auto exposure it lengthens the
+# exposure to make the picture bright, so indoors (measured 2026-11-29) it uses about 160 ms and runs at only ~5 fps.
+# A short fixed exposure with gamma turned up runs at ~18 fps with a slightly flatter picture:
+#   exposure 20 ms + gamma 200 -> 18 fps, brightness 65/255   (auto: 5 fps, brightness 81/255)
+# The settings are applied with v4l2-ctl and saved, so they come back each time the robot starts.
+CAMERA_DEVICE = '/dev/video0'
+CAMERA_SETTINGS_FILE = '/home/ubuntu/.config/clawpi/camera_settings.json'
+CAMERA_DEFAULTS = {'auto_exposure': True, 'exposure_ms': 20, 'gamma': 67, 'brightness': 0}  # the camera's own
+CAMERA_FAST = {'auto_exposure': False, 'exposure_ms': 20, 'gamma': 200, 'brightness': 0}     # ~18 fps indoors
 # Reliable, keep only the newest frame. The camera publishes RELIABLE (and large depth frames
 # never arrive on a best-effort (sensor data) subscription).
 CAMERA_QOS = 1
@@ -189,6 +199,7 @@ class CameraInterface():
         """
         Starts the background camera threads if the camera initialized successfully.
         """
+        self.load_camera_settings()
         if self.status == "Ready":
             self.status = "Running"
             self.thread = threading.Thread(target=self.update, daemon=True)
@@ -200,6 +211,86 @@ class CameraInterface():
                     thread = threading.Thread(target=detector.background_loop, daemon=True)
                     thread.start()
                     self.background_threads.append(thread)
+
+    #---EXPOSURE, GAMMA AND BRIGHTNESS---------------------------------------------------
+    def _v4l2(self, *args):
+        """Runs v4l2-ctl on the camera. Returns its output, or None if it failed."""
+        try:
+            result = subprocess.run(['v4l2-ctl', '-d', CAMERA_DEVICE, *args], capture_output=True, text=True, timeout=3)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            self.logger.warning(f"v4l2-ctl failed: {e}")
+            return None
+        if result.returncode != 0:
+            self.logger.warning(f"v4l2-ctl {' '.join(args)}: {result.stderr.strip()}")
+            return None
+        return result.stdout
+
+    def get_camera_settings(self):
+        """
+        The camera's exposure settings, read from the camera.
+
+        Returns:
+            dict: {'auto_exposure' (bool), 'exposure_ms' (float), 'gamma' (int), 'brightness' (int)}, or None if
+                  the camera can't be reached.
+        """
+        out = self._v4l2('--get-ctrl=auto_exposure,exposure_time_absolute,gamma,brightness')
+        if out is None:
+            return None
+        values = dict(re.findall(r'(\w+):\s*(-?\d+)', out))
+        try:
+            return {'auto_exposure': int(values['auto_exposure']) != 1,
+                    'exposure_ms': int(values['exposure_time_absolute']) / 10, # the camera counts in 0.1 ms
+                    'gamma': int(values['gamma']), 'brightness': int(values['brightness'])}
+        except (KeyError, ValueError):
+            return None
+
+    def set_camera_settings(self, auto_exposure=None, exposure_ms=None, gamma=None, brightness=None, save=True):
+        """
+        Changes the camera's exposure. Leave a setting as None to keep it as it is.
+
+        Args:
+            auto_exposure (bool, optional): True lets the camera choose the exposure (bright, but slow indoors).
+            exposure_ms (float, optional): Exposure time 1-500 ms when auto_exposure is off. Shorter = faster
+                                           frame rate but a darker picture (about 20 ms gives ~18 fps).
+            gamma (int, optional): 1-500 (camera default 67). Higher brightens the dark parts of the picture.
+            brightness (int, optional): -128 to 127 (default 0). Added to every pixel.
+            save (bool, optional): True remembers the settings for next time the robot starts.
+
+        Returns:
+            dict: The settings now in use (see get_camera_settings()), or None if the camera can't be reached.
+        """
+        ctrls = []
+        if gamma is not None:
+            ctrls.append(f'gamma={int(max(1, min(500, gamma)))}')
+        if brightness is not None:
+            ctrls.append(f'brightness={int(max(-128, min(127, brightness)))}')
+        if auto_exposure is not None:
+            ctrls.append(f'auto_exposure={3 if auto_exposure else 1}') # 3 = Aperture Priority (auto), 1 = Manual
+        if exposure_ms is not None and not auto_exposure:
+            ctrls.append(f'exposure_time_absolute={int(round(max(0.1, min(500, float(exposure_ms))) * 10))}')
+        if ctrls and self._v4l2('--set-ctrl=' + ','.join(ctrls)) is None:
+            return None
+        settings = self.get_camera_settings()
+        if settings:
+            self.logger.info(f"camera settings: {settings}")
+            if save:
+                try:
+                    os.makedirs(os.path.dirname(CAMERA_SETTINGS_FILE), exist_ok=True)
+                    with open(CAMERA_SETTINGS_FILE, 'w') as f:
+                        json.dump(settings, f)
+                except OSError as e:
+                    self.logger.warning(f"Couldn't save the camera settings: {e}")
+        return settings
+
+    def load_camera_settings(self):
+        """Applies the settings saved by set_camera_settings(), if there are any. Called by start()."""
+        try:
+            with open(CAMERA_SETTINGS_FILE) as f:
+                saved = json.load(f)
+        except (OSError, ValueError):
+            return None
+        keys = ('auto_exposure', 'exposure_ms', 'gamma', 'brightness')
+        return self.set_camera_settings(save=False, **{k: saved[k] for k in keys if k in saved})
 
     def update(self):
         """

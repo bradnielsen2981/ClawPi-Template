@@ -52,6 +52,36 @@
             </div>
             <div class="card-body">
                 <div id="videofeed" class="video-frame"> </div>
+
+                <!-- Exposure: the camera can only take a frame as fast as its exposure time -->
+                <details id="picture_settings" class="picture-settings mt-3">
+                    <summary>Picture and frame rate</summary>
+                    <p class="small text-body-secondary mt-2 mb-2">
+                        With auto exposure the camera lengthens each frame to make the picture bright, which is slow
+                        indoors (about 5 fps). A short exposure with gamma turned up runs at about 18 fps.
+                    </p>
+                    <div class="d-flex flex-wrap gap-2 mb-3">
+                        <button id="camera_fast_button" type="button" class="btn btn-sm btn-outline-primary">
+                            <i class="fa-solid fa-gauge-high" aria-hidden="true"></i> Fast (~18 fps)
+                        </button>
+                        <button id="camera_default_button" type="button" class="btn btn-sm btn-outline-secondary">
+                            <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Camera defaults (auto)
+                        </button>
+                    </div>
+                    <div class="form-check form-switch mb-2">
+                        <input id="auto_exposure_switch" class="form-check-input" type="checkbox" role="switch">
+                        <label class="form-check-label small" for="auto_exposure_switch">Auto exposure</label>
+                    </div>
+                    <div class="picture-sliders">
+                        <label for="exposure_slider" class="small d-flex">Exposure<span id="exposure_value" class="ms-auto text-body-secondary">-</span></label>
+                        <input id="exposure_slider" type="range" class="form-range" min="5" max="160" step="5" value="20" data-setting="exposure_ms">
+                        <label for="gamma_slider" class="small d-flex">Gamma (brightens shadows)<span id="gamma_value" class="ms-auto text-body-secondary">-</span></label>
+                        <input id="gamma_slider" type="range" class="form-range" min="1" max="500" step="1" value="67" data-setting="gamma">
+                        <label for="brightness_slider" class="small d-flex">Brightness<span id="brightness_value" class="ms-auto text-body-secondary">-</span></label>
+                        <input id="brightness_slider" type="range" class="form-range" min="-128" max="127" step="1" value="0" data-setting="brightness">
+                    </div>
+                    <p id="picture_note" class="small text-body-secondary mb-0"></p>
+                </details>
             </div>
         </div>
 
@@ -186,6 +216,53 @@
                         <summary>Raw data</summary>
                         <pre id="detection_raw">{}</pre>
                     </details>
+                </div>
+            </div>
+
+            <!-- Voice agent: turn listening on and off, and see what it has heard -->
+            <div id="voice_card" class="card">
+                <div class="card-header d-flex align-items-center gap-2">
+                    <h2 class="card-title"><i class="fa-solid fa-microphone"></i> Voice Agent</h2>
+                    <span id="voice_status" class="badge rounded-pill text-bg-secondary ms-auto">off</span>
+                    <button id="voice_toggle_button" type="button" class="btn btn-sm btn-outline-success" title="Start listening for voice commands" aria-label="Start listening">
+                        <i class="fa-solid fa-microphone" aria-hidden="true"></i> Listen
+                    </button>
+                </div>
+                <div class="card-body">
+                    <div class="d-flex align-items-center gap-2 mb-2 small text-body-secondary">
+                        <span>Mic</span>
+                        <div class="progress flex-grow-1 voice-level" role="progressbar" aria-label="Microphone loudness" aria-valuemin="0" aria-valuemax="100">
+                            <div id="voice_level" class="progress-bar" style="width: 0%"></div>
+                        </div>
+                    </div>
+                    <div id="voice_transcript" class="voice-transcript" aria-live="polite">
+                        <p class="text-body-secondary mb-0">Press Listen, say "Hello Hiwonder", wait for "I'm here", then give a command.</p>
+                    </div>
+                    <p id="voice_backends" class="small text-body-secondary mt-2 mb-0"></p>
+
+                    <!-- Voice and volume: pick a Piper voice, try it out with a test phrase, and set the speaker volume -->
+                    <hr>
+                    <h3 class="h6 mb-2">Voice and volume</h3>
+                    <label for="piper_voice_select" class="form-label small mb-1">Piper voice</label>
+                    <select id="piper_voice_select" class="form-select form-select-sm mb-2" aria-label="Piper voice">
+                        <option value="">loading...</option>
+                    </select>
+                    <form id="test_phrase_form" class="input-group input-group-sm mb-3">
+                        <input id="test_phrase_input" type="text" class="form-control" maxlength="300"
+                               value="Hello, I am your robot. How do I sound?" aria-label="Test phrase">
+                        <button id="test_phrase_button" type="submit" class="btn btn-outline-primary" title="Say the test phrase with this voice">
+                            <i class="fa-solid fa-volume-high" aria-hidden="true"></i> Say
+                        </button>
+                    </form>
+                    <label for="volume_slider" class="form-label small mb-1 d-flex">
+                        <span>Speaker volume</span><span id="volume_value" class="ms-auto text-body-secondary">-</span>
+                    </label>
+                    <div class="d-flex align-items-center gap-2">
+                        <i class="fa-solid fa-volume-low text-body-secondary" aria-hidden="true"></i>
+                        <input id="volume_slider" type="range" class="form-range" min="0" max="100" step="5" value="50">
+                        <i class="fa-solid fa-volume-high text-body-secondary" aria-hidden="true"></i>
+                    </div>
+                    <p id="voice_settings_note" class="small text-body-secondary mt-2 mb-0"></p>
                 </div>
             </div>
         </div>

@@ -91,6 +91,27 @@
     background: var(--bs-tertiary-bg);
 }
 
+/* Camera card: exposure settings under the picture */
+.picture-settings summary { cursor: pointer; font-size: 0.9rem; color: var(--bs-secondary-color); }
+.picture-settings .form-range { margin-bottom: 0.4rem; }
+
+/* Voice agent card: what has been heard, newest at the bottom */
+.voice-level { height: 0.4rem; }
+.voice-level .progress-bar { transition: width 0.2s; background: var(--app-accent); }
+.voice-transcript {
+    height: 12rem;
+    overflow-y: auto;
+    padding: 0.75rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--app-card-border);
+    background: var(--bs-tertiary-bg);
+    font-size: 0.9rem;
+}
+.voice-line + .voice-line { margin-top: 0.6rem; }
+.voice-line .voice-time { font-size: 0.75rem; color: var(--bs-secondary-color); margin-right: 0.4rem; }
+.voice-line .voice-reply { margin-left: 1.5rem; color: var(--bs-secondary-color); }
+.voice-line .voice-reply i { color: var(--app-accent); }
+
 /* Movement card: 3 by 3 grid of hold-down buttons */
 .move-grid {
     display: grid;

@@ -45,7 +45,8 @@ import threading
 import time
 
 import rclpy
-from rclpy.executors import MultiThreadedExecutor
+from rclpy.exceptions import InvalidHandle
+from rclpy.executors import MultiThreadedExecutor, ShutdownException, ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 
@@ -184,7 +185,7 @@ class ClawPi:
 
         self._executor = MultiThreadedExecutor()
         self._executor.add_node(self.node)
-        self._spin_thread = threading.Thread(target=self._executor.spin, daemon=True)
+        self._spin_thread = threading.Thread(target=self._spin, daemon=True, name='clawpi-spin')
         self._spin_thread.start()
 
         # Give DDS a moment to match publishers/subscribers.
@@ -218,6 +219,26 @@ class ClawPi:
     # ------------------------------------------------------------------ #
     # Internal helpers
     # ------------------------------------------------------------------ #
+    def _spin(self):
+        """Runs the ROS callbacks until shutdown (what executor.spin() does, but it can't be killed by one error).
+
+        The camera, lidar and mapping share this node. When one of them is stopped it destroys its subscriptions,
+        and if the executor was already waiting on one of them, rclpy (Humble) raises InvalidHandle in this thread.
+        With plain executor.spin() that ends the thread, and every sensor reading after it goes stale. Here it is
+        skipped, and any other callback error is logged instead of stopping all the callbacks.
+        """
+        # Same test as executor.spin() (spin_once() itself swallows the shutdown signal)
+        while self.node.context.ok() and not self._executor._is_shutdown:
+            try:
+                self._executor.spin_once(timeout_sec=0.2)
+            except (ShutdownException, ExternalShutdownException):
+                break
+            except InvalidHandle:
+                continue  # a subscription was destroyed while we were waiting on it
+            except Exception as e:
+                self.hardware_logger.error(f"ROS callback failed: {e}")
+                time.sleep(0.05)  # don't spin flat out if something keeps failing
+
     def _subscribe(self, key, msg_type, topic, qos=qos_profile_sensor_data, callback=None):
         self._events[key] = threading.Event()
 

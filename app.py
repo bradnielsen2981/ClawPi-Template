@@ -257,7 +257,126 @@ def stop_mapping():
     return jsonify({'message':'mapping stopped', 'status':robot.MAPPING.status})
 
 
+# VOICE AGENT------------------------------------------------------------------------------
+# The dashboard's Voice Agent card: turn listening on and off, and show what has been heard.
+@app.route('/voice_status', methods=['GET'])
+def voice_status():
+    robot = ROBOT
+    if not robot:
+        return jsonify({'loaded':False})
+    voice = robot.SOUND
+    reply = {'loaded':True, 'available':hasattr(voice, 'transcript'),
+             'listening':getattr(voice, 'listening', False),
+             'state':getattr(voice, 'state', 'off') if getattr(voice, 'listening', False) else 'off',
+             'sound_level':round(getattr(voice, 'sound_level', 0)),
+             'transcript':[dict(line) for line in getattr(voice, 'transcript', [])]}
+    if request.args.get('backends') and hasattr(voice, 'describe_backends'):
+        reply['backends'] = voice.describe_backends() # slower (checks for Ollama), so only when asked
+    return jsonify(reply)
+
+@app.route('/start_listening', methods=['POST'])
+def start_listening():
+    robot = ROBOT
+    if not robot:
+        return jsonify({'message':'robot not loaded'})
+    app.logger.info('start listening')
+    robot.SOUND.start_listening()
+    return jsonify({'message':'listening', 'listening':getattr(robot.SOUND, 'listening', False)})
+
+@app.route('/stop_listening', methods=['POST'])
+def stop_listening():
+    robot = ROBOT
+    if not robot:
+        return jsonify({'message':'robot not loaded'})
+    app.logger.info('stop listening')
+    robot.SOUND.stop_listening()
+    return jsonify({'message':'not listening', 'listening':False})
+
+# Piper voices and speaker volume (the "Voice and volume" part of the Voice Agent card)
+@app.route('/voice_settings', methods=['GET'])
+def voice_settings():
+    robot = ROBOT
+    if not robot:
+        return jsonify({'loaded':False})
+    voice = robot.SOUND
+    if not hasattr(voice, 'list_piper_voices'):
+        return jsonify({'loaded':True, 'available':False})
+    return jsonify({'loaded':True, 'available':True, 'voices':voice.list_piper_voices(),
+                    'voice':voice.get_piper_voice(), 'volume':voice.get_volume()})
+
+@app.route('/set_piper_voice', methods=['POST'])
+def set_piper_voice():
+    robot = ROBOT
+    if not robot or not hasattr(robot.SOUND, 'set_piper_voice'):
+        return jsonify({'message':'voice not available'})
+    name = request.form.get('voice', '')
+    if not robot.SOUND.set_piper_voice(name):
+        return jsonify({'message':f'no Piper voice called {name}'})
+    app.logger.info(f'piper voice: {name}')
+    return jsonify({'message':'voice changed', 'voice':robot.SOUND.get_piper_voice()})
+
+@app.route('/say_test_phrase', methods=['POST'])
+def say_test_phrase():
+    robot = ROBOT
+    if not robot:
+        return jsonify({'message':'robot not loaded'})
+    text = request.form.get('text', '').strip()[:300]
+    if not text:
+        return jsonify({'message':'nothing to say'})
+    if request.form.get('voice') and hasattr(robot.SOUND, 'set_piper_voice'):
+        robot.SOUND.set_piper_voice(request.form['voice'])
+    robot.SOUND.stop_speaking() # a new test replaces one still being spoken
+    robot.SOUND.say(text, voice='piper')
+    return jsonify({'message':'speaking'})
+
+@app.route('/set_volume', methods=['POST'])
+def set_volume():
+    robot = ROBOT
+    if not robot:
+        return jsonify({'message':'robot not loaded'})
+    try:
+        volume = max(0, min(100, int(float(request.form.get('volume', '')))))
+    except ValueError:
+        return jsonify({'message':'volume must be a number 0-100'})
+    robot.SOUND.set_volume(volume)
+    reply_volume = robot.SOUND.get_volume() if hasattr(robot.SOUND, 'get_volume') else volume
+    return jsonify({'message':'volume set', 'volume':reply_volume})
+
+
 # DASHBOARD CAMERA CONTROLS---------------------------------------------------------------
+
+# Camera exposure (the "Picture" settings under the camera view): a short exposure gives a faster frame rate
+@app.route('/camera_settings', methods=['GET'])
+def camera_settings():
+    robot = ROBOT
+    if not robot:
+        return jsonify({'loaded':False})
+    return jsonify({'loaded':True, 'settings':robot.CAMERA.get_camera_settings()})
+
+@app.route('/set_camera_settings', methods=['POST'])
+def set_camera_settings():
+    robot = ROBOT
+    if not robot:
+        return jsonify({'message':'robot not loaded'})
+    from interfaces.camerainterface import CAMERA_DEFAULTS, CAMERA_FAST
+    preset = request.form.get('preset')
+    if preset in ('fast', 'default'):
+        changes = dict(CAMERA_FAST if preset == 'fast' else CAMERA_DEFAULTS)
+    else:
+        changes = {}
+        try:
+            if 'auto_exposure' in request.form:
+                changes['auto_exposure'] = request.form['auto_exposure'] == 'true'
+            for key in ('exposure_ms', 'gamma', 'brightness'):
+                if key in request.form:
+                    changes[key] = float(request.form[key])
+        except ValueError:
+            return jsonify({'message':'settings must be numbers'})
+    settings = robot.CAMERA.set_camera_settings(**changes)
+    if settings is None:
+        return jsonify({'message':'the camera settings could not be changed'})
+    app.logger.info(f'camera settings: {settings}')
+    return jsonify({'message':'camera settings changed', 'settings':settings})
 
 # Models the dashboard's Detect Object menu can load (see interfaces/camera_detectors/detect_object.py)
 OBJECT_MODELS = ['yolo26n', 'best_traffic_26', 'best_garbage_26', 'best_FourLineFollowing']

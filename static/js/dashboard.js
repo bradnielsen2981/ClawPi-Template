@@ -8,6 +8,7 @@ function hide_dashboard()
     videofeed.innerHTML = ' ';
     mapfeed.innerHTML = ' ';
     show_map_status('off');
+    show_voice_status(false, 'off');
     end_hold();
     load_robot_button.style.display = "inline-flex";
     robot_buttons.style.display = "none";
@@ -27,6 +28,8 @@ function show_dashboard()
     shutdown_robot_button.style.display = "inline-flex";
     load_robot_button.style.display = "none";
     start_polling();
+    load_voice_settings();
+    load_camera_settings();
 }
 
 load_robot_button.onclick = load_robot;
@@ -270,18 +273,20 @@ stop_detection_button.onclick = function () {
 };
 
 //---DETECTION DATA CARD--------------------------------------------------------------
-var poll_timer = null, sensor_timer = null, map_timer = null;
+var poll_timer = null, sensor_timer = null, map_timer = null, voice_timer = null;
 function start_polling()
 {
     if (!poll_timer) { poll_detection_data(); poll_timer = setInterval(poll_detection_data, 500); }
     if (!sensor_timer) { poll_sensor_data(); sensor_timer = setInterval(poll_sensor_data, 1000); }
     if (!map_timer) { poll_map_status(); map_timer = setInterval(poll_map_status, 2000); }
+    if (!voice_timer) { poll_voice_status(true); voice_timer = setInterval(poll_voice_status, 1000); }
 }
 function stop_polling()
 {
     clearInterval(poll_timer); poll_timer = null;
     clearInterval(sensor_timer); sensor_timer = null;
     clearInterval(map_timer); map_timer = null;
+    clearInterval(voice_timer); voice_timer = null;
 }
 
 async function poll_detection_data()
@@ -490,6 +495,194 @@ async function poll_map_status()
         else if (map_state == 'mapping') { show_map_status('off'); }
     } catch (error) { }
 }
+
+//---VOICE AGENT CARD-----------------------------------------------------------------
+// The button turns listening on and off. Everything heard appears in the box as soon as it is understood,
+// with the robot's reply added underneath once it is ready.
+var voice_listening = false, voice_busy = false, voice_last_n = 0;
+function show_voice_status(listening, state)
+{
+    voice_listening = listening;
+    voice_status.textContent = state;
+    voice_status.className = 'badge rounded-pill ms-auto ' + (!listening ? 'text-bg-secondary' :
+        (state == 'listening' || state == 'understanding' || state == 'thinking') ? 'text-bg-success' : 'text-bg-info');
+    var label = listening ? 'Stop listening' : 'Start listening';
+    voice_toggle_button.innerHTML = '<i class="fa-solid ' + (listening ? 'fa-microphone-slash' : 'fa-microphone') +
+                                    '" aria-hidden="true"></i> ' + (listening ? 'Stop' : 'Listen');
+    voice_toggle_button.className = 'btn btn-sm ' + (listening ? 'btn-outline-danger' : 'btn-outline-success');
+    voice_toggle_button.setAttribute('aria-label', label);
+    voice_toggle_button.title = label;
+}
+
+voice_toggle_button.onclick = async function () {
+    if (robot_loaded != 1 || voice_busy) { return; }
+    voice_busy = true;
+    voice_toggle_button.disabled = true;
+    var reply = await post(voice_listening ? '/stop_listening' : '/start_listening', {});
+    voice_busy = false;
+    voice_toggle_button.disabled = false;
+    if (reply) { show_voice_status(!!reply.listening, reply.listening ? 'starting...' : 'off'); }
+};
+
+function show_voice_transcript(lines)
+{
+    var newest = lines.length ? lines[lines.length - 1].n : 0;
+    var waiting = lines.some(function (line) { return line.reply === null; });
+    if (newest == voice_last_n && !waiting && voice_transcript.dataset.filled) { return; } // nothing new
+    voice_last_n = newest;
+    if (!lines.length) { return; }
+    // Only jump to the bottom if the reader hasn't scrolled up to read older lines
+    var at_bottom = voice_transcript.scrollHeight - voice_transcript.scrollTop - voice_transcript.clientHeight < 30;
+    voice_transcript.innerHTML = lines.map(function (line) {
+        var reply = line.reply === null ? '<span class="text-body-secondary">thinking...</span>' : escape_html(line.reply);
+        return '<div class="voice-line"><div><span class="voice-time">' + escape_html(line.time) + '</span>' +
+               '<i class="fa-solid fa-user" aria-hidden="true"></i> ' + escape_html(line.heard) + '</div>' +
+               '<div class="voice-reply"><i class="fa-solid fa-robot" aria-hidden="true"></i> ' + reply + '</div></div>';
+    }).join('');
+    voice_transcript.dataset.filled = '1';
+    if (at_bottom || !waiting) { voice_transcript.scrollTop = voice_transcript.scrollHeight; }
+}
+
+async function poll_voice_status(with_backends)
+{
+    if (voice_busy) { return; } // a change is being sent
+    try {
+        var response = await fetch('/voice_status' + (with_backends === true ? '?backends=1' : ''));
+        var reply = await response.json();
+        if (!reply.loaded) { return; }
+        if (!reply.available) {
+            show_voice_status(false, 'unavailable');
+            voice_toggle_button.disabled = true;
+            return;
+        }
+        show_voice_status(reply.listening, reply.state);
+        // Loudness: about 3000 is ordinary speech close to the microphone
+        voice_level.style.width = (reply.listening ? Math.min(100, reply.sound_level / 30) : 0) + '%';
+        show_voice_transcript(reply.transcript);
+        if (reply.backends) {
+            var b = reply.backends;
+            voice_backends.textContent = b.speech_to_text == 'none'
+                ? "No speech to text available (needs an OpenAI API key or Vosk): only the wake word will be heard."
+                : 'Speech to text: ' + b.speech_to_text + ' · understanding: ' + b.understanding + ' · voice: ' + b.voice;
+        }
+    } catch (error) { }
+}
+
+//---PICTURE AND FRAME RATE (under the camera view)-----------------------------------
+// Auto exposure is bright but slow indoors; a short exposure with gamma turned up is fast. The settings are saved
+// on the robot, so they come back next time it starts.
+var picture_sliders = [exposure_slider, gamma_slider, brightness_slider];
+function show_camera_settings(s)
+{
+    if (!s) { picture_note.textContent = "The camera settings can't be read."; return; }
+    auto_exposure_switch.checked = s.auto_exposure;
+    exposure_slider.value = s.exposure_ms;
+    gamma_slider.value = s.gamma;
+    brightness_slider.value = s.brightness;
+    exposure_slider.disabled = s.auto_exposure; // the camera chooses the exposure itself
+    show_slider_values();
+    picture_note.textContent = '';
+}
+function show_slider_values()
+{
+    exposure_value.textContent = auto_exposure_switch.checked ? 'auto' : exposure_slider.value + ' ms';
+    gamma_value.textContent = gamma_slider.value;
+    brightness_value.textContent = brightness_slider.value;
+}
+async function load_camera_settings()
+{
+    try {
+        var response = await fetch('/camera_settings');
+        var reply = await response.json();
+        if (reply.loaded) { show_camera_settings(reply.settings); }
+    } catch (error) { }
+}
+async function send_camera_settings(fields)
+{
+    var reply = await post('/set_camera_settings', fields);
+    if (reply && reply.settings) { show_camera_settings(reply.settings); }
+    else if (reply) { picture_note.textContent = reply.message; }
+}
+camera_fast_button.onclick = function () { send_camera_settings({ preset: 'fast' }); };
+camera_default_button.onclick = function () { send_camera_settings({ preset: 'default' }); };
+auto_exposure_switch.onchange = function () {
+    var fields = { auto_exposure: auto_exposure_switch.checked };
+    if (!auto_exposure_switch.checked) { fields.exposure_ms = exposure_slider.value; }
+    send_camera_settings(fields);
+};
+var picture_timer = null;
+picture_sliders.forEach(function (slider) {
+    slider.oninput = function () {
+        show_slider_values();
+        // Send it once the slider has stopped moving for a moment, not for every step
+        clearTimeout(picture_timer);
+        picture_timer = setTimeout(function () {
+            var fields = {};
+            fields[slider.dataset.setting] = slider.value;
+            send_camera_settings(fields);
+        }, 200);
+    };
+});
+
+//---VOICE AND VOLUME (in the Voice Agent card)---------------------------------------
+// The dropdown lists the Piper voices installed on the robot. "Say" speaks the test phrase with the chosen voice
+// (always with Piper, even if an OpenAI key is set). The slider sets the WonderEcho speaker volume.
+async function load_voice_settings()
+{
+    try {
+        var response = await fetch('/voice_settings');
+        var reply = await response.json();
+        if (!reply.loaded) { return; }
+        if (!reply.available) {
+            piper_voice_select.innerHTML = '<option value="">voice agent not running</option>';
+            piper_voice_select.disabled = test_phrase_button.disabled = true;
+            return;
+        }
+        if (!reply.voices.length) {
+            piper_voice_select.innerHTML = '<option value="">no Piper voices installed</option>';
+        } else {
+            piper_voice_select.innerHTML = reply.voices.map(function (v) {
+                var label = v.speaker + ' - ' + v.accent + (v.quality ? ' (' + v.quality + ')' : '');
+                return '<option value="' + escape_html(v.name) + '"' + (v.name == reply.voice ? ' selected' : '') + '>' +
+                       escape_html(label) + '</option>';
+            }).join('');
+        }
+        if (reply.volume !== null && reply.volume !== undefined) { show_volume(reply.volume); }
+        voice_settings_note.textContent = (reply.voices.length < 2)
+            ? 'Add more voices with: python3 -m piper.download_voices --download-dir ~/.local/share/piper en_US-lessac-medium'
+            : 'The robot speaks with this voice whenever it uses Piper (with an OpenAI key it uses the OpenAI voice).';
+    } catch (error) { }
+}
+
+piper_voice_select.onchange = async function () {
+    if (!piper_voice_select.value) { return; }
+    var reply = await post('/set_piper_voice', { voice: piper_voice_select.value });
+    if (reply && reply.message != 'voice changed') { voice_settings_note.textContent = reply.message; }
+};
+
+test_phrase_form.onsubmit = async function (event) {
+    event.preventDefault();
+    if (robot_loaded != 1 || !test_phrase_input.value.trim()) { return; }
+    test_phrase_button.disabled = true;
+    await post('/say_test_phrase', { text: test_phrase_input.value, voice: piper_voice_select.value });
+    test_phrase_button.disabled = false;
+};
+
+function show_volume(volume)
+{
+    volume_slider.value = volume;
+    volume_value.textContent = volume + '%';
+}
+var volume_timer = null;
+volume_slider.oninput = function () {
+    volume_value.textContent = volume_slider.value + '%';
+    // Send it once the slider has stopped moving for a moment, not for every step
+    clearTimeout(volume_timer);
+    volume_timer = setTimeout(async function () {
+        var reply = await post('/set_volume', { volume: volume_slider.value });
+        if (reply && typeof reply.volume == 'number') { show_volume(reply.volume); }
+    }, 150);
+};
 
 //---START----------------------------------------------------------------------------
 //hide or show dashboard based on initial value from server on page load
