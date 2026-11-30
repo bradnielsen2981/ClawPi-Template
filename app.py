@@ -11,7 +11,7 @@ import logging, time, sys, os, signal, threading, uuid
 # Each interface logs to its own file in the logs folder (see interfaces/loggerinterface.py):
 # flask.log, robot.log, camera.log, map.log, database.log ... Each file is emptied when the app starts.
 LOGGING = True              # False turns off ALL logging (every log file and the terminal warnings)
-LOG_LEVEL = logging.INFO    # logging.DEBUG also logs every SQL query; logging.WARNING only problems
+LOG_LEVEL = logging.DEBUG   # logging.DEBUG also logs every SQL query; logging.WARNING only problems
 setup_logging(enabled=LOGGING, level=LOG_LEVEL)
 
 #---CONFIGURE APP---------------------------------------------------
@@ -291,6 +291,79 @@ def stop_listening():
     app.logger.info('stop listening')
     robot.SOUND.stop_listening()
     return jsonify({'message':'not listening', 'listening':False})
+
+# The live microphone for the dashboard's "Hear mic" button: raw 16 kHz mono 16 bit samples, played by the
+# browser with Web Audio (see static/js/dashboard.js). Shares the microphone with listening, so both work at once.
+def micstream(robot):
+    stream = robot.SOUND.stream_microphone()
+    try:
+        for samples in stream:
+            if ROBOT is not robot: # the robot was shut down
+                break
+            yield samples
+    finally:
+        stream.close()
+
+@app.route('/micfeed')
+def micfeed():
+    robot = ROBOT
+    if not robot or not hasattr(robot.SOUND, 'stream_microphone'):
+        return '', 204
+    response = Response(micstream(robot), mimetype='application/octet-stream')
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['X-Sample-Rate'] = '16000'
+    return response
+
+# A command typed in the Voice Agent card: handled like speech (language model + tools), reply shown in the transcript
+@app.route('/type_command', methods=['POST'])
+def type_command():
+    robot = ROBOT
+    if not robot or not hasattr(robot.SOUND, 'type_command'):
+        return jsonify({'message':'voice agent not running'})
+    text = request.form.get('text', '').strip()[:500]
+    if not text:
+        return jsonify({'message':'nothing typed'})
+    robot.SOUND.type_command(text, speak=request.form.get('speak', 'true') == 'true')
+    return jsonify({'message':'sent'})
+
+# Language model, API keys and speech engines (the "Brain" part of the Voice Agent card).
+# The keys are saved in secrets/llm_settings.json (in .gitignore) and are never sent back to the browser.
+@app.route('/llm_settings', methods=['GET'])
+def llm_settings():
+    robot = ROBOT
+    if not robot:
+        return jsonify({'loaded':False})
+    if not hasattr(robot.SOUND, 'get_llm_settings'):
+        return jsonify({'loaded':True, 'available':False})
+    return jsonify({'loaded':True, 'available':True, 'settings':robot.SOUND.get_llm_settings()})
+
+@app.route('/set_llm_settings', methods=['POST'])
+def set_llm_settings():
+    robot = ROBOT
+    if not robot or not hasattr(robot.SOUND, 'set_llm_settings'):
+        return jsonify({'message':'voice agent not running'})
+    form = request.form
+    changes = {key: form[key] for key in ('provider', 'model', 'speech_to_text', 'voice') if key in form}
+    if form.get('api_key', '').strip():
+        changes['api_key'] = form['api_key']   # a new key (an empty box keeps the saved one)
+    if form.get('clear_key') == 'true':
+        changes['api_key'] = ''
+    if 'stop_word' in form:
+        changes['stop_word'] = form['stop_word'] == 'true'
+    try:
+        settings = robot.SOUND.set_llm_settings(**changes)
+    except ValueError as e:
+        return jsonify({'message':str(e)})
+    app.logger.info(f"voice settings changed: {sorted(k for k in changes if k != 'api_key')}" +
+                    (' and an API key' if 'api_key' in changes else ''))
+    return jsonify({'message':'settings saved', 'settings':settings})
+
+@app.route('/test_llm', methods=['POST'])
+def test_llm():
+    robot = ROBOT
+    if not robot or not hasattr(robot.SOUND, 'test_llm'):
+        return jsonify({'ok':False, 'message':'voice agent not running'})
+    return jsonify(robot.SOUND.test_llm())
 
 # Piper voices and speaker volume (the "Voice and volume" part of the Voice Agent card)
 @app.route('/voice_settings', methods=['GET'])

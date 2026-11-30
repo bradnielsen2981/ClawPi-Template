@@ -14,15 +14,21 @@
 #
 #   wake word (chip) -> record what is said -> speech to text -> understand the command -> do it -> speak the reply
 #
-# Each step has backups, so the agent still works without an internet API key:
-#   Speech to text: OpenAI Whisper (API key)  -> Vosk (offline, if installed)          -> none (wake word + chip commands only)
-#   Understanding:  OpenAI chat + tools (key) -> Ollama local model (if running)       -> built-in keyword commands
-#   Text to speech: OpenAI voice (API key)    -> Piper (offline) -> espeak-ng (offline) -> printed text
+# Each step can be chosen on the dashboard (or with set_llm_settings()) and has backups, so the agent still works
+# without the internet:
+#   Speech to text: Moonshine small (offline, default) | Moonshine tiny | OpenAI Whisper (key)  -> backup: Vosk
+#   Understanding:  simple commands ("turn left", "stop") are done straight away by the keyword matcher;
+#                   everything else goes to the chosen language model with tools: OpenRouter (free models, key) |
+#                   OpenAI (key) | Ollama (on the robot)                                       -> backup: keywords
+#   Text to speech: Piper (offline, default) | OpenAI voice (key)    -> espeak-ng (offline) -> printed text
+#   "Stop" is listened for all the time (with Vosk) while listening is on, and stops the robot while it is busy,
+#   without "Hello Hiwonder" first.
+# The settings and API keys are saved in secrets/llm_settings.json (the secrets/ folder is in .gitignore).
 # Sounds and music play with aplay/ffmpeg (no pygame needed).
 #
 # Quick start:
 #   VOICE = VoiceAgentInterface(robot=ROBOT)   # robot is optional (a ClawPi or RobotInterface)
-#   VOICE.set_api_key("sk-...")                # optional, see set_api_key()
+#   VOICE.set_llm_settings(provider='openrouter', api_key="sk-or-...")   # optional, see set_llm_settings()
 #   VOICE.say("Hello")
 #   VOICE.start_listening()                    # say "Hello Hiwonder", then a command like "move forward two seconds"
 #   ...
@@ -58,24 +64,49 @@ HIWONDER_CONFIG = '/home/ubuntu/ros2_ws/src/large_models/large_models/large_mode
 WAKE_SOUND = os.path.join(HIWONDER_AUDIO, 'wakeup.wav')      # "I'm here"
 HEARD_SOUND = os.path.join(HIWONDER_AUDIO, 'dong.wav')       # Finished listening
 NO_VOICE_SOUND = os.path.join(HIWONDER_AUDIO, 'no_voice.wav') # Didn't hear anything
+WAKE_PHRASE = "I'm here."                   # Said in the Piper voice after "Hello Hiwonder" (WAKE_SOUND if no Piper)
+NO_VOICE_PHRASE = "Sorry, I didn't hear anything."  # Said when nothing is heard after the wake word
 
-# --- API key and models ---------------------------------------------------------------------
-# Saved outside the project so it never ends up in git
-API_KEY_FILE = '/home/ubuntu/.config/clawpi/openai_api_key'
+# --- Language models, API keys and settings -----------------------------------------------------
+# Chosen on the dashboard and saved with the API keys in secrets/llm_settings.json. The secrets/ folder is in
+# .gitignore, so the keys never end up in git. Never put a key in the code.
+PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SETTINGS_FILE = os.path.join(PROJECT_DIR, 'secrets', 'llm_settings.json')
+OLD_API_KEY_FILE = '/home/ubuntu/.config/clawpi/openai_api_key'  # Where older versions saved an OpenAI key
 OPENAI_BASE_URL = 'https://api.openai.com/v1'
-LLM_MODEL = 'gpt-4o-mini'      # Chat model that understands commands (same default as Hiwonder's config.py)
-VISION_MODEL = 'gpt-4o'        # Answers questions about the camera picture
+OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
+OLLAMA_URL = 'http://localhost:11434/v1'   # Ollama's OpenAI-style endpoint
+OLLAMA_MODEL = 'qwen3:1.7b'                # Hiwonder's suggested offline model
+LLM_MODEL = 'gpt-4o-mini'      # OpenAI chat model that understands commands (same default as Hiwonder's config.py)
+VISION_MODEL = 'gpt-4o'        # OpenAI model that answers questions about the camera picture
+# The language models the agent can use. 'openrouter/free' picks one of OpenRouter's free models each time.
+LLM_PROVIDERS = {
+    'openrouter': {'name': 'OpenRouter', 'base_url': OPENROUTER_BASE_URL, 'model': 'openrouter/free',
+                   'models': ['openrouter/free'], 'needs_key': True, 'key_url': 'https://openrouter.ai/keys'},
+    'openai': {'name': 'OpenAI', 'base_url': OPENAI_BASE_URL, 'model': LLM_MODEL, 'models': [LLM_MODEL, 'gpt-4o'],
+               'needs_key': True, 'key_url': 'https://platform.openai.com/api-keys'},
+    'ollama': {'name': 'Ollama (on the robot)', 'base_url': OLLAMA_URL, 'model': OLLAMA_MODEL,
+               'models': [OLLAMA_MODEL], 'needs_key': False},
+    'keywords': {'name': 'Keywords only (offline)', 'model': '', 'models': [], 'needs_key': False},
+}
+STT_ENGINES = {'moonshine-small': 'Moonshine small (offline, most accurate)',
+               'moonshine-tiny': 'Moonshine tiny (offline, fastest)',
+               'openai': 'OpenAI Whisper (needs an OpenAI key)',
+               'vosk': 'Vosk (offline, older)'}
+VOICE_ENGINES = {'piper': 'Piper (offline)', 'openai': 'OpenAI voice (needs an OpenAI key)'}
 TTS_MODEL = 'tts-1'
 TTS_VOICE = 'onyx'
 STT_MODEL = 'whisper-1'
+LLM_TIMEOUT = 20               # Seconds to wait for a language model before falling back to keywords
 
-# --- Offline backups (used when they are installed) -------------------------------------------
-OLLAMA_URL = 'http://localhost:11434/v1'   # Ollama's OpenAI-style endpoint
-OLLAMA_MODEL = 'qwen3:1.7b'                # Hiwonder's suggested offline model
+# --- Offline models (used when they are installed) -----------------------------------------------
+# Moonshine speech to text: pip install moonshine-voice (keep numpy==1.24.4). The models download here the first
+# time they are used (small ~120 MB, tiny ~30 MB).
+MOONSHINE_DIR = '/home/ubuntu/.local/share/moonshine'
 PIPER_DIR = '/home/ubuntu/.local/share/piper'   # Piper voice files (.onnx + .onnx.json). More voices:
 #   python3 -m piper.download_voices --download-dir /home/ubuntu/.local/share/piper en_US-lessac-medium
 #   (all the voices: https://huggingface.co/rhasspy/piper-voices)
-PIPER_VOICE = os.path.join(PIPER_DIR, 'en_GB-alan-medium.onnx')  # The voice used until another is chosen
+PIPER_VOICE = os.path.join(PIPER_DIR, 'en_US-ryan-medium.onnx')  # The voice used until another is chosen
 PIPER_VOICE_FILE = '/home/ubuntu/.config/clawpi/piper_voice'     # Remembers the chosen voice (set_piper_voice)
 # What each voice sounds like, for the dashboard (the voice files only say the language and country)
 PIPER_VOICE_NOTES = {
@@ -84,6 +115,14 @@ PIPER_VOICE_NOTES = {
     'southern_english_female': 'Southern English female', 'lessac': 'American female', 'ryan': 'American male',
 }
 VOSK_MODEL = '/home/ubuntu/.local/share/vosk/vosk-model-small-en-us-0.15'
+# Always-on "stop": Vosk listens only for these words. The decoys are similar-sounding words that would otherwise be
+# heard as "stop" (tested with 7 Piper voices: 55 of 56 stops caught; "stomp", "stuff", "shop" and "salt" can still
+# set it off, which is why it only acts while the robot is busy).
+STOP_WORDS = ['stop', 'halt', 'freeze']
+STOP_DECOYS = ['what', 'can', 'you', 'see', 'move', 'forward', 'turn', 'left', 'right', 'go', 'hello', 'hi', 'wonder',
+               'now', 'okay', 'it', 'the', 'robot', 'please', 'all', 'two', 'seconds', 'of', 'up', 'down', 'talk',
+               'tell', 'me', 'a', 'story', 'ball', 'there', 'is', 'that', 'start', 'step', 'back', 'stay', 'stand',
+               'stack']
 ESPEAK_VOICE = 'en-gb'
 
 ROBOT_NAME = 'Wally'
@@ -102,6 +141,154 @@ NUMBER_WORDS = {'a': 1, 'an': 1, 'one': 1, 'two': 2, 'three': 3, 'four': 4, 'fiv
                 'one hundred and eighty': 180, 'a hundred and eighty': 180, 'two hundred and seventy': 270,
                 'three hundred and sixty': 360}
 
+
+# What each camera detector reports, told to the language model along with its cleaned-up JSON (clean_detections)
+DETECTOR_NOTES = {
+    'detect_object': "YOLO object detection. 'targets' are the objects recognised, with 'class' (what it is) and 'score' (confidence 0-1).",
+    'detect_face': "MediaPipe face detection. 'faces' are the faces found, biggest (usually nearest) first, with 'score' (confidence 0-1).",
+    'detect_pose': "MediaPipe body pose. 'people' are the people found, nearest first, with 'gestures' (e.g. left_arm_up, arms_out, fallen); "
+                   "left and right in gestures are the person's own left and right.",
+    'detect_colour': "Colour blobs: one entry per colour it is looking for that it can see.",
+    'detect_line': "Line following. 'angle' is the line's direction in degrees (+ = turning left, - = turning right), 'offset' is pixels "
+                   "from the picture's centre (- = left), 'crossing' is a junction ahead.",
+    'detect_depth': "Depth camera. 'nearest' is the distance to the nearest obstacle and 'zones' the nearest in each part of the picture, in mm.",
+}
+# Detection fields that are noise to a language model (timestamps, body points, every line segment...)
+DETECTION_NOISE = {'time', 'landmarks', 'segments', 'intersections', 'points', 'line', 'lines', 'corners', 'frame_size',
+                   'largest', 'point', 'center', 'centre', 'area', 'size'}
+
+def clean_detections(detectors, data, width=640, height=480):
+    """
+    The detection data from the detectors that are on, cut down for a language model: noise is removed (see
+    DETECTION_NOISE), each box ('rect') becomes 'position' (left / centre / right, top / middle / bottom) and
+    'box_percent' (how much of the picture it covers: bigger is usually closer), numbers are rounded and long
+    lists are cut to 10. New detectors are handled the same way without any extra code.
+
+    Returns:
+        dict: {'picture': {'width', 'height'}, 'detectors': {name: {'about': what it reports, 'data': cleaned data}}}
+    """
+    def position(cx, cy):
+        across = 'left' if cx < width / 3 else 'right' if cx > width * 2 / 3 else 'centre'
+        down = 'top' if cy < height / 3 else 'bottom' if cy > height * 2 / 3 else 'middle'
+        return f"{down} {across}" if down != 'middle' else across
+
+    def clean(value):
+        if isinstance(value, dict):
+            out = {}
+            rect = value.get('rect')
+            if isinstance(rect, (list, tuple)) and len(rect) >= 2:
+                try:
+                    if isinstance(rect[0], (list, tuple)):  # colour blobs: ((centre x, y), (width, height), angle)
+                        (cx, cy), (w, h) = rect[0], rect[1]
+                    else:                                   # [x, y, width, height] from the top left corner
+                        x, y, w, h = rect[:4]
+                        cx, cy = x + w / 2, y + h / 2
+                    out['position'] = position(cx, cy)
+                    out['box_percent'] = round(100 * abs(w * h) / (width * height), 1)
+                except (TypeError, ValueError):
+                    pass
+            for key, item in value.items():
+                if key in DETECTION_NOISE or key == 'rect':
+                    continue
+                out[key] = clean(item)
+            return out
+        if isinstance(value, (list, tuple)):
+            return [clean(v) for v in value[:10]]
+        if isinstance(value, float):
+            return round(value, 2)
+        return value
+
+    return {'picture': {'width': width, 'height': height},
+            'detectors': {name: {'about': DETECTOR_NOTES.get(name, f"The {name} camera detector."),
+                                 'data': clean(data.get(name) or {'found': False})} for name in detectors}}
+
+def describe_detections(detectors, data, width=640):
+    """
+    Turns the camera's detection data into short plain sentences, for a language model or to be read out.
+
+    Args:
+        detectors (list): The detectors that are on (CAMERA.get_detectors()).
+        data (dict): CAMERA.get_detection_data().
+        width (int, optional): Picture width in pixels, to say whether things are on the left, centre or right.
+
+    Returns:
+        list: One sentence per detector that is on, e.g. ['Object detector: a person on the left, about 1.2 m away.'].
+              Empty if no detectors are on.
+    """
+    def where(x):
+        return 'on the left' if x < width / 3 else 'on the right' if x > width * 2 / 3 else 'in the centre'
+
+    def away(mm):
+        if not mm:
+            return ''
+        return f" about {mm / 1000:.1f} metres away" if mm >= 1000 else f" about {round(mm / 10)} centimetres away"
+
+    def listed(items):
+        return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+    def nice(word):
+        return str(word).replace('_', ' ')
+
+    sentences = []
+    for name in detectors:
+        d = data.get(name) or {}
+        try:
+            if name == 'detect_object':
+                things = []
+                for t in sorted(d.get('targets', []), key=lambda t: -t.get('score', 0))[:8]:
+                    x, y, w, h = t['rect']
+                    things.append(f"a {nice(t['class'])} {where(x + w / 2)}{away(t.get('distance'))}")
+                sentences.append("Object detector: " + (listed(things) + "." if things else "nothing recognised."))
+            elif name == 'detect_face':
+                faces = d.get('faces') or []
+                if faces:
+                    spots = [where(f['rect'][0] + f['rect'][2] / 2) for f in faces[:5]]
+                    count = "one face" if len(faces) == 1 else f"{len(faces)} faces"
+                    sentences.append(f"Face detector: {count}, {listed(spots)}.")
+                else:
+                    sentences.append("Face detector: no faces.")
+            elif name == 'detect_pose':
+                people = d.get('people') or []
+                if people:
+                    parts = []
+                    for p in people[:4]:
+                        text = f"a person {where(p['centre'][0])}{away(p.get('distance'))}"
+                        if p.get('gestures'):
+                            text += " (" + listed([nice(g) for g in p['gestures']]) + ")"
+                        parts.append(text)
+                    sentences.append("Pose detector: " + listed(parts) + ".")
+                else:
+                    sentences.append("Pose detector: no people.")
+            elif name == 'detect_colour':
+                blobs = []
+                for colour, blob in d.items():
+                    if isinstance(blob, dict) and blob.get('rect'):
+                        centre = blob['rect'][0]  # ((x, y), (width, height), angle): x, y is the middle
+                        blobs.append(f"something {colour} {where(centre[0])}{away(blob.get('distance'))}")
+                sentences.append("Colour detector: " + (listed(blobs) + "." if blobs else "none of the colours it is looking for."))
+            elif name == 'detect_line':
+                if d.get('found') or d.get('angle') is not None:
+                    angle = d.get('angle') or 0
+                    side = "straight ahead" if abs(angle) < 10 else "curving to the left" if angle > 0 else "curving to the right"
+                    text = f"a line on the floor, {side}"
+                    if (d.get('crossing') or {}).get('found'):
+                        text += ", with a crossing ahead"
+                    sentences.append(f"Line detector: {text}.")
+                else:
+                    sentences.append("Line detector: no line.")
+            elif name == 'detect_depth':
+                if d.get('nearest'):
+                    zones = d.get('zones') or {}
+                    zone = min((z for z in zones if zones[z]), key=lambda z: zones[z], default=None)
+                    spot = f" {'in the centre' if zone == 'centre' else 'on the ' + zone}" if zone else ""
+                    sentences.append(f"Depth camera: the nearest obstacle is{spot}{away(d['nearest'])}.")
+                else:
+                    sentences.append("Depth camera: nothing close.")
+            else:
+                sentences.append(f"{nice(name)}: " + ("found something." if d.get('found') else "nothing found."))
+        except Exception:
+            sentences.append(f"{nice(name)}: " + ("found something." if d.get('found') else "nothing found."))
+    return sentences
 
 def has_program(name):
     """True if a command line program (e.g. 'espeak-ng') is installed."""
@@ -127,6 +314,19 @@ def fix_misheard_numbers(text):
     return re.sub(r'\b(to|too)\s+(?=(seconds?|secs?|metres?|meters?|centimetres?|centimeters?|cm|degrees?)\b)',
                   'two ', text)
 
+def clean_reply(text):
+    """Makes a language model's reply fit to be spoken: no thinking tags, markdown or emoji."""
+    text = re.sub(r'<think>.*?</think>', '', text or '', flags=re.DOTALL)
+    text = re.sub(r'[*_#`~]+', '', text)
+    text = re.sub(r'[\U0001F000-\U0001FFFF\u2600-\u27BF]', '', text)
+    return re.sub(r'\s+', ' ', text).strip()
+
+def normalise_command(text):
+    """Lower case, without the punctuation Moonshine adds: "Turn left 90 degrees." -> "turn left 90 degrees"."""
+    text = re.sub(r"[^\w\s'.-]", ' ', str(text).lower())
+    text = re.sub(r'\.(?!\d)', ' ', text)  # full stops, but not decimal points
+    return re.sub(r'\s+', ' ', text).strip()
+
 def parse_number(text, default=None):
     """First number in text, digits or words: '2.5 seconds' -> 2.5, 'two seconds' -> 2, 'half a metre' -> 0.5."""
     match = re.search(r'-?\d+(?:\.\d+)?', text)
@@ -139,36 +339,92 @@ def parse_number(text, default=None):
 
 
 #-------------------------------------------
-# The microphone: one arecord process streaming 30 ms chunks
-class MicStream():
+# The microphone: one arecord process streaming 30 ms chunks, shared by everyone who wants to hear it.
+# Only one program can open the sound card at a time, so the listening thread, record() and the dashboard's
+# "Hear mic" stream all read from the same arecord. It runs while anyone is reading and stops when they all close.
+class MicHub():
     def __init__(self, device=ALSA_DEVICE, rate=MIC_RATE):
-        self.process = subprocess.Popen(
-            ['arecord', '-D', device, '-f', 'S16_LE', '-r', str(rate), '-c', '1', '-t', 'raw', '-q'],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        self.chunk_bytes = CHUNK * 2
+        self.command = ['arecord', '-D', device, '-f', 'S16_LE', '-r', str(rate), '-c', '1', '-t', 'raw', '-q']
+        self._lock = threading.Lock()
+        self._readers = set()   # one queue of chunks per reader
+        self._process = None
+
+    def subscribe(self, max_seconds=10):
+        """A new queue that gets every chunk from now on. A slow reader loses the oldest chunks past max_seconds."""
+        chunks = queue.Queue(maxsize=max(1, int(max_seconds * MIC_RATE / CHUNK)))
+        with self._lock:
+            self._readers.add(chunks)
+            if self._process is None or self._process.poll() is not None:
+                self._process = subprocess.Popen(self.command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                threading.Thread(target=self._read_loop, args=(self._process,), daemon=True, name='mic-hub').start()
+        return chunks
+
+    def unsubscribe(self, chunks):
+        with self._lock:
+            self._readers.discard(chunks)
+            process = self._process if not self._readers else None
+            if process:
+                self._process = None
+        if process and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+
+    def _read_loop(self, process):
+        while True:
+            chunk = process.stdout.read(CHUNK * 2) or b''
+            with self._lock:
+                readers = list(self._readers) if self._process is process else []
+                if not chunk and self._process is process:
+                    self._process = None  # the microphone stopped (unplugged or busy): tell the readers
+            for chunks in readers:
+                self._put(chunks, chunk)
+            if not chunk or not readers:
+                return
+
+    @staticmethod
+    def _put(chunks, chunk):
+        while True:
+            try:
+                chunks.put_nowait(chunk)
+                return
+            except queue.Full:
+                try:
+                    chunks.get_nowait()  # drop the oldest
+                except queue.Empty:
+                    pass
+
+MIC_HUB = MicHub()
+
+class MicStream():
+    """One reader of the shared microphone. Close it when finished."""
+    def __init__(self, max_seconds=10):
+        self._chunks = MIC_HUB.subscribe(max_seconds)
+        self._closed = False
 
     def read(self):
         """The next 30 ms chunk (bytes), waiting for it. Empty if the microphone stopped."""
-        return self.process.stdout.read(self.chunk_bytes) or b''
+        if self._closed:
+            return b''
+        try:
+            return self._chunks.get(timeout=5)
+        except queue.Empty:
+            return b''
 
     def flush(self):
         """Throws away audio that built up (e.g. while the robot was talking), so it isn't heard as speech."""
-        os.set_blocking(self.process.stdout.fileno(), False)
         try:
-            while self.process.stdout.read(65536):
-                pass
-        except (BlockingIOError, TypeError):
+            while True:
+                self._chunks.get_nowait()
+        except queue.Empty:
             pass
-        finally:
-            os.set_blocking(self.process.stdout.fileno(), True)
 
     def close(self):
-        if self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
+        if not self._closed:
+            self._closed = True
+            MIC_HUB.unsubscribe(self._chunks)
 
 
 #-------------------------------------------
@@ -214,19 +470,23 @@ class VoiceAgentInterface():
             robot (ClawPi or RobotInterface, optional): The robot to control with voice commands. Without one the
                                                         agent still talks and understands, but can't move.
             name (str, optional): The robot's name, used in its personality.
-            api_key (str, optional): An OpenAI API key. If None, one is looked for (see load_api_key()).
+            api_key (str, optional): An OpenAI API key. If None, the saved settings are used (see load_api_key()).
             volume (int, optional): Speaker volume 0-100. None leaves it as it is.
         """
         self.robot = robot
         self.name = name
         self.logger = get_logger('Voice') # logs/voice.log
 
-        # API / model settings (see set_api_key, use_local_llm)
-        self.api_key = None
-        self.base_url = OPENAI_BASE_URL
-        self.llm_model = LLM_MODEL
-        self._client = None
+        # Language model, speech to text and voice settings, with the API keys (see set_llm_settings)
+        self.settings = {}
+        self._clients = {}                # (base_url, key) -> OpenAI client, made when first needed
+        self._settings_lock = threading.Lock()
         self.load_api_key(api_key)
+        self._moonshine = {}              # 'moonshine-small' -> loaded Transcriber (see _get_moonshine)
+        self._moonshine_lock = threading.Lock()
+        self._vosk_lock = threading.Lock()
+        self._stop_recogniser = None      # Vosk listening only for "stop" (see _check_stop_word)
+        self._last_stop_word = 0.0
 
         # Speaking: say() queues text, one background thread speaks it in order
         self._speech_queue = queue.Queue()
@@ -273,53 +533,153 @@ class VoiceAgentInterface():
         self.logger.info(f"Voice agent ready: {self.describe_backends()}")
 
     #-------------------------------------------
-    # API keys and models
+    # Language models, API keys and settings
     def load_api_key(self, api_key=None):
         """
-        Finds an OpenAI API key, in this order: the api_key given, the OPENAI_API_KEY environment variable, the
-        file saved by set_api_key(save=True), then Hiwonder's config.py (llm_api_key). Without one, the offline
-        backups are used.
+        Loads the settings saved in SETTINGS_FILE (language model, API keys, speech to text, voice).
+        An OpenAI key is also found in the older places: the api_key given, the OPENAI_API_KEY environment
+        variable, the file older versions saved, then Hiwonder's config.py (llm_api_key).
 
         Returns:
-            bool: True if a key was found.
+            bool: True if the chosen language model can be used (it has the key it needs).
         """
-        key = api_key or os.environ.get('OPENAI_API_KEY', '')
-        if not key and os.path.exists(API_KEY_FILE):
-            with open(API_KEY_FILE) as f:
-                key = f.read().strip()
-        if not key and os.path.exists(HIWONDER_CONFIG):
+        settings = {'provider': None, 'models': {}, 'keys': {}, 'speech_to_text': 'moonshine-small',
+                    'voice': 'piper', 'stop_word': True}
+        try:
+            with open(SETTINGS_FILE) as f:
+                saved = json.load(f)
+            settings.update({k: v for k, v in saved.items() if k in settings})
+        except (OSError, ValueError):
+            pass
+        openai_key = api_key or settings['keys'].get('openai') or os.environ.get('OPENAI_API_KEY', '')
+        if not openai_key and os.path.exists(OLD_API_KEY_FILE):
+            with open(OLD_API_KEY_FILE) as f:
+                openai_key = f.read().strip()
+        if not openai_key and os.path.exists(HIWONDER_CONFIG):
             with open(HIWONDER_CONFIG) as f:
                 match = re.search(r"^llm_api_key\s*=\s*['\"]([^'\"]+)['\"]", f.read(), re.MULTILINE)
-            key = match.group(1) if match else ''
-        self.set_api_key(key or None)
-        return bool(key)
+            openai_key = match.group(1) if match else ''
+        if openai_key:
+            settings['keys']['openai'] = openai_key
+        if api_key:
+            settings['provider'] = 'openai'
+        if settings['provider'] not in LLM_PROVIDERS:
+            settings['provider'] = 'openai' if openai_key else 'keywords'
+        if settings['speech_to_text'] not in STT_ENGINES:
+            settings['speech_to_text'] = 'moonshine-small'
+        if settings['voice'] not in VOICE_ENGINES:
+            settings['voice'] = 'piper'
+        with self._settings_lock:
+            self.settings = settings
+            self._clients = {}
+        return self._chat_client()[0] is not None or settings['provider'] == 'keywords'
 
-    def set_api_key(self, api_key, base_url=OPENAI_BASE_URL, llm_model=LLM_MODEL, save=False):
+    @property
+    def api_key(self):
+        """The OpenAI API key (used for OpenAI's speech to text, voice and models), or None."""
+        return self.settings.get('keys', {}).get('openai') or None
+
+    def set_llm_settings(self, provider=None, model=None, api_key=None, speech_to_text=None, voice=None,
+                         stop_word=None, save=True):
         """
-        Sets the OpenAI API key used for speech to text, understanding and the voice.
-        Get a key at https://platform.openai.com/api-keys (usage is billed by OpenAI).
+        Chooses the language model and the speech engines. Leave a setting as None to keep it.
 
         Args:
-            api_key (str or None): The key ("sk-..."). None or '' switches back to the offline backups.
-            base_url (str, optional): Another OpenAI-compatible service, e.g. 'https://openrouter.ai/api/v1'.
-            llm_model (str, optional): Chat model name.
-            save (bool, optional): True saves the key (outside the project, readable only by its owner) so it is
-                                   found next time without being in your code.
+            provider (str, optional): 'openrouter', 'openai', 'ollama' or 'keywords' (see LLM_PROVIDERS).
+            model (str, optional): The model for that provider, e.g. 'openrouter/free' or 'gpt-4o-mini'.
+                                   '' uses the provider's default.
+            api_key (str, optional): The provider's API key ("sk-or-..." for OpenRouter, "sk-..." for OpenAI).
+                                     '' removes the saved key.
+            speech_to_text (str, optional): 'moonshine-small', 'moonshine-tiny', 'openai' or 'vosk'.
+            voice (str, optional): 'piper' or 'openai'.
+            stop_word (bool, optional): True listens for "stop" all the time while listening is on.
+            save (bool, optional): True saves the settings and keys in SETTINGS_FILE (in .gitignore).
+
+        Returns:
+            dict: The settings now in use, without the keys (see get_llm_settings()).
         """
-        self.api_key = api_key or None
-        self.base_url = base_url
-        self.llm_model = llm_model
-        self._client = None
-        if save and api_key:
-            os.makedirs(os.path.dirname(API_KEY_FILE), exist_ok=True)
-            with open(API_KEY_FILE, 'w') as f:
-                f.write(api_key.strip())
-            os.chmod(API_KEY_FILE, 0o600)
+        with self._settings_lock:
+            settings = json.loads(json.dumps(self.settings))  # a copy, so a bad value changes nothing
+            if provider is not None:
+                if provider not in LLM_PROVIDERS:
+                    raise ValueError(f"Unknown language model provider {provider!r}")
+                settings['provider'] = provider
+            chosen = settings['provider']
+            if model is not None:
+                settings['models'][chosen] = str(model).strip() or LLM_PROVIDERS[chosen]['model']
+            if api_key is not None:
+                api_key = str(api_key).strip()
+                if api_key:
+                    settings['keys'][chosen] = api_key
+                else:
+                    settings['keys'].pop(chosen, None)
+            if speech_to_text is not None:
+                if speech_to_text not in STT_ENGINES:
+                    raise ValueError(f"Unknown speech to text engine {speech_to_text!r}")
+                settings['speech_to_text'] = speech_to_text
+            if voice is not None:
+                if voice not in VOICE_ENGINES:
+                    raise ValueError(f"Unknown voice engine {voice!r}")
+                settings['voice'] = voice
+            if stop_word is not None:
+                settings['stop_word'] = bool(stop_word)
+            self.settings = settings
+            self._clients = {}
+            if save:
+                self._save_settings()
+        self.logger.info(f"settings: language model {chosen} {self._model_for(chosen)!r}, "
+                         f"speech to text {settings['speech_to_text']}, voice {settings['voice']}, "
+                         f"stop word {'on' if settings['stop_word'] else 'off'}")
+        if settings['speech_to_text'].startswith('moonshine'):
+            threading.Thread(target=self._get_moonshine, args=(settings['speech_to_text'],), daemon=True).start()
+        return self.get_llm_settings()
+
+    def _save_settings(self):
+        """Writes the settings and keys to SETTINGS_FILE, readable only by the robot's user."""
+        os.makedirs(os.path.dirname(SETTINGS_FILE), mode=0o700, exist_ok=True)
+        old_umask = os.umask(0o077)
+        try:
+            with open(SETTINGS_FILE, 'w') as f:
+                json.dump(self.settings, f, indent=2)
+        finally:
+            os.umask(old_umask)
+        os.chmod(SETTINGS_FILE, 0o600)
+
+    def get_llm_settings(self):
+        """
+        The settings and the choices, for the dashboard. The API keys are never included, only whether one is saved
+        and its first and last few characters.
+
+        Returns:
+            dict: {'provider', 'model', 'providers', 'speech_to_text', 'speech_to_text_options', 'voice',
+                   'voice_options', 'stop_word', 'backends'}
+        """
+        settings = self.settings
+        def masked(key):
+            return f"{key[:6]}...{key[-4:]}" if key and len(key) > 12 else ('saved' if key else '')
+        providers = {name: {'name': info['name'], 'needs_key': info['needs_key'], 'key_url': info.get('key_url', ''),
+                            'model': self._model_for(name), 'models': info['models'],
+                            'key_saved': bool(settings['keys'].get(name)), 'key_hint': masked(settings['keys'].get(name))}
+                     for name, info in LLM_PROVIDERS.items()}
+        return {'provider': settings['provider'], 'model': self._model_for(settings['provider']),
+                'providers': providers, 'speech_to_text': settings['speech_to_text'],
+                'speech_to_text_options': STT_ENGINES, 'voice': settings['voice'], 'voice_options': VOICE_ENGINES,
+                'stop_word': settings['stop_word'], 'backends': self.describe_backends()}
+
+    def _model_for(self, provider):
+        return self.settings.get('models', {}).get(provider) or LLM_PROVIDERS[provider]['model']
+
+    def set_api_key(self, api_key, base_url=OPENAI_BASE_URL, llm_model=None, save=False):
+        """
+        Older way to set a key (still works): uses OpenRouter if base_url is OpenRouter's, otherwise OpenAI.
+        See set_llm_settings().
+        """
+        provider = 'openrouter' if 'openrouter' in str(base_url) else 'openai'
+        self.set_llm_settings(provider=provider, model=llm_model, api_key=api_key or '', save=save)
 
     def use_local_llm(self, model=OLLAMA_MODEL, url=OLLAMA_URL):
         """
-        Understands commands with a model running on the robot through Ollama (https://ollama.com) instead of
-        OpenAI. Speech to text and the voice still use OpenAI if a key was set, otherwise their offline backups.
+        Understands commands with a model running on the robot through Ollama (https://ollama.com).
 
         Returns:
             bool: True if Ollama answered.
@@ -327,7 +687,8 @@ class VoiceAgentInterface():
         if not self._ollama_running(url):
             self.logger.warning(f"Ollama isn't running at {url}")
             return False
-        self._local_llm = (url, model)
+        LLM_PROVIDERS['ollama']['base_url'] = url
+        self.set_llm_settings(provider='ollama', model=model, save=False)
         return True
 
     def _ollama_running(self, url=OLLAMA_URL):
@@ -337,41 +698,82 @@ class VoiceAgentInterface():
         except Exception:
             return False
 
+    def _client_for(self, base_url, key, timeout):
+        """An OpenAI-style client for that service, made once and reused."""
+        with self._settings_lock:
+            client = self._clients.get((base_url, key))
+            if client is None:
+                from openai import OpenAI
+                client = OpenAI(api_key=key, base_url=base_url, timeout=timeout, max_retries=1)
+                self._clients[(base_url, key)] = client
+            return client
+
     def _openai(self):
-        """The OpenAI client for the API key, or None without one."""
-        if not self.api_key:
-            return None
-        if self._client is None:
-            from openai import OpenAI
-            self._client = OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=30)
-        return self._client
+        """The OpenAI client (for Whisper, the OpenAI voice and OpenAI models), or None without an OpenAI key."""
+        return self._client_for(OPENAI_BASE_URL, self.api_key, 30) if self.api_key else None
 
     def _chat_client(self):
-        """(client, model) for understanding commands: OpenAI, else a local Ollama model, else (None, None)."""
-        local = getattr(self, '_local_llm', None)
-        if local:
-            from openai import OpenAI
-            return OpenAI(api_key='ollama', base_url=local[0], timeout=60), local[1]
-        if self.api_key:
-            return self._openai(), self.llm_model
-        if self._ollama_running():
-            self._local_llm = (OLLAMA_URL, OLLAMA_MODEL)
-            return self._chat_client()
-        return None, None
+        """(client, model) for the chosen language model, or (None, None) if it can't be used (keywords only)."""
+        provider = self.settings.get('provider', 'keywords')
+        info = LLM_PROVIDERS.get(provider, LLM_PROVIDERS['keywords'])
+        if provider == 'keywords':
+            return None, None
+        key = self.settings['keys'].get(provider) if info['needs_key'] else 'ollama'
+        if not key:
+            return None, None
+        if provider == 'ollama' and not self._ollama_running(info['base_url']):
+            return None, None
+        return self._client_for(info['base_url'], key, 60 if provider == 'ollama' else LLM_TIMEOUT), \
+            self._model_for(provider)
+
+    def test_llm(self):
+        """
+        Asks the chosen language model for a short hello, to check the key and model work.
+
+        Returns:
+            dict: {'ok', 'message', 'model', 'seconds'}
+        """
+        client, model = self._chat_client()
+        provider = self.settings.get('provider')
+        if client is None:
+            if provider == 'keywords':
+                return {'ok': False, 'message': 'Keywords only: no language model is used.'}
+            if provider == 'ollama':
+                return {'ok': False, 'message': "Ollama isn't running on the robot."}
+            return {'ok': False, 'message': f"No API key saved for {LLM_PROVIDERS[provider]['name']}."}
+        start = time.time()
+        try:
+            response = client.chat.completions.create(model=model, max_tokens=60, temperature=0.3, messages=[
+                {'role': 'system', 'content': SYSTEM_PROMPT.format(name=self.name)},
+                {'role': 'user', 'content': 'Say hello and tell me your name in one short sentence.'}])
+            reply = clean_reply(response.choices[0].message.content)
+            return {'ok': True, 'message': reply or '(empty reply)', 'model': response.model,
+                    'seconds': round(time.time() - start, 1)}
+        except Exception as e:
+            return {'ok': False, 'message': f"{type(e).__name__}: {str(e)[:200]}", 'seconds': round(time.time() - start, 1)}
 
     def describe_backends(self):
         """
         Which engine each step will use right now.
 
         Returns:
-            dict: {'speech_to_text', 'understanding', 'voice'}, e.g. {'speech_to_text': 'vosk', ...}
+            dict: {'speech_to_text', 'understanding', 'voice'}, e.g. {'speech_to_text': 'moonshine-small', ...}
         """
-        stt = 'openai' if self.api_key else ('vosk' if self._vosk_available() else 'none')
-        local = getattr(self, '_local_llm', None)
-        brain = ('ollama' if local else 'openai') if (local or self.api_key) else (
-            'ollama' if self._ollama_running() else 'keywords')
-        voice = 'openai' if self.api_key else (
-            'piper' if self._piper_available() else 'espeak-ng' if has_program('espeak-ng') else 'print')
+        stt = self.settings.get('speech_to_text', 'moonshine-small')
+        if stt == 'openai' and not self.api_key:
+            stt = 'moonshine-small'
+        if stt.startswith('moonshine') and not self._moonshine_available():
+            stt = 'vosk'
+        if stt == 'vosk' and not self._vosk_available():
+            stt = 'none'
+        provider = self.settings.get('provider', 'keywords')
+        client, model = self._chat_client()
+        brain = f"{provider} ({model})" if client else 'keywords'
+        voice = self.settings.get('voice', 'piper')
+        if voice == 'openai' and not self.api_key:
+            voice = 'piper'
+        if voice == 'piper' and not self._piper_available():
+            voice = 'espeak-ng' if has_program('espeak-ng') else 'print'
         return {'speech_to_text': stt, 'understanding': brain, 'voice': voice}
 
     #-------------------------------------------
@@ -479,8 +881,8 @@ class VoiceAgentInterface():
         Args:
             text (str): What to say.
             block (bool, optional): True waits until it has been said.
-            voice (str, optional): 'openai', 'piper' or 'espeak-ng' to use that voice. None uses the best one
-                                   available (OpenAI if there is an API key, then Piper, then espeak-ng).
+            voice (str, optional): 'openai', 'piper' or 'espeak-ng' to use that voice. None uses the voice chosen
+                                   with set_llm_settings() (Piper unless changed), falling back to espeak-ng.
         """
         text = str(text or '').strip()
         if not text:
@@ -527,7 +929,8 @@ class VoiceAgentInterface():
         """Turns text into a temporary WAV file with the best voice available (or the one asked for, if it can be
         used). Returns its path, or None."""
         path = tempfile.NamedTemporaryFile(suffix='.wav', delete=False).name
-        client = self._openai() if voice in (None, 'openai') else None
+        engine = voice or self.settings.get('voice', 'piper')
+        client = self._openai() if engine == 'openai' else None
         if client:
             try:
                 audio = client.audio.speech.create(model=TTS_MODEL, voice=TTS_VOICE, input=text, response_format='wav')
@@ -536,12 +939,22 @@ class VoiceAgentInterface():
                 return path
             except Exception as e:
                 self.logger.warning(f"OpenAI voice failed, using a backup voice: {e}")
-        if voice in (None, 'openai', 'piper') and self._piper_available():
+        if engine in ('openai', 'piper') and self._piper_available():
             try:
                 with self._piper_lock:
                     if not self._piper or self._piper[0] != self.piper_voice:
+                        # onnxruntime prints a harmless "GPU device discovery failed" warning when it is
+                        # imported on the Pi (there is no GPU it can use), so hide stderr while importing it
+                        saved, null = os.dup(2), os.open(os.devnull, os.O_WRONLY)
+                        os.dup2(null, 2)
+                        try:
+                            import onnxruntime
+                        except Exception:
+                            pass
+                        finally:
+                            os.dup2(saved, 2); os.close(saved); os.close(null)
                         from piper import PiperVoice
-                        self._piper = (self.piper_voice, PiperVoice.load(self.piper_voice))
+                        self._piper =(self.piper_voice, PiperVoice.load(self.piper_voice))
                     with wave.open(path, 'wb') as wav:
                         self._piper[1].synthesize_wav(text, wav)
                 return path
@@ -644,14 +1057,43 @@ class VoiceAgentInterface():
     # Microphone: recording and speech to text
     def record(self, seconds=5, path='static/recording.wav'):
         """
-        Records the microphone to a WAV file. Not while listening (the microphone is busy then).
+        Records the microphone to a WAV file. Works while listening too (the microphone is shared).
 
         Returns:
             str: The file path.
         """
-        subprocess.run(['arecord', '-q', '-D', ALSA_DEVICE, '-f', 'S16_LE', '-r', str(MIC_RATE), '-c', '1',
-                        '-d', str(int(math.ceil(seconds))), path])
+        mic = MicStream()
+        try:
+            chunks = []
+            for _ in range(int(math.ceil(seconds * MIC_RATE / CHUNK))):
+                chunk = mic.read()
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        finally:
+            mic.close()
+        with open(path, 'wb') as f:
+            f.write(wav_bytes(b''.join(chunks)))
         return path
+
+    def stream_microphone(self, batch=4, max_delay=1.0):
+        """
+        Yields the live microphone as raw 16 kHz mono 16 bit samples, about 120 ms at a time, for the dashboard's
+        "Hear mic" button. Shares the microphone with listening. Ends when the microphone stops or the caller
+        stops asking for more (close() on the generator).
+        """
+        mic = MicStream(max_seconds=max_delay) # a slow browser drops old audio instead of falling behind
+        try:
+            while True:
+                chunks = []
+                for _ in range(batch):
+                    chunk = mic.read()
+                    if not chunk:
+                        return
+                    chunks.append(chunk)
+                yield b''.join(chunks)
+        finally:
+            mic.close()
 
     def listen_once(self, timeout=None):
         """
@@ -670,7 +1112,7 @@ class VoiceAgentInterface():
 
     def speech_to_text(self, audio):
         """
-        Turns recorded speech into words: OpenAI Whisper with an API key, otherwise Vosk if installed.
+        Turns recorded speech into words with the chosen engine (see set_llm_settings), falling back to Vosk.
 
         Args:
             audio (bytes): 16 kHz mono 16 bit samples, or a whole WAV file.
@@ -678,25 +1120,70 @@ class VoiceAgentInterface():
         Returns:
             str: The words ('' if none, or no speech to text available).
         """
-        if not audio.startswith(b'RIFF'):
-            audio = wav_bytes(audio)
-        client = self._openai()
-        if client:
+        samples = audio[44:] if audio.startswith(b'RIFF') else audio  # Skip a WAV header
+        chosen = self.settings.get('speech_to_text', 'moonshine-small')
+        order = {'openai': ['openai', 'moonshine-small', 'vosk'], 'moonshine-small': ['moonshine-small', 'vosk'],
+                 'moonshine-tiny': ['moonshine-tiny', 'vosk'], 'vosk': ['vosk']}[chosen]
+        for engine in order:
             try:
-                result = client.audio.transcriptions.create(model=STT_MODEL, file=('speech.wav', audio), language='en')
-                return result.text.strip()
+                if engine == 'openai':
+                    client = self._openai()
+                    if client is None:
+                        continue
+                    result = client.audio.transcriptions.create(model=STT_MODEL, file=('speech.wav', wav_bytes(samples)),
+                                                                language='en')
+                    return result.text.strip()
+                if engine.startswith('moonshine'):
+                    transcriber = self._get_moonshine(engine)
+                    if transcriber is None:
+                        continue
+                    floats = np.frombuffer(samples, dtype=np.int16).astype(np.float32) / 32768.0
+                    # Moonshine can drop the last word if the audio stops dead: add a little silence
+                    floats = np.concatenate([floats, np.zeros(MIC_RATE // 2, dtype=np.float32)])
+                    transcript = transcriber.transcribe_without_streaming(floats.tolist(), MIC_RATE)
+                    return ' '.join(line.text.strip() for line in transcript.lines).strip()
+                if engine == 'vosk':
+                    model = self._get_vosk_model()
+                    if model is None:
+                        continue
+                    from vosk import KaldiRecognizer
+                    recogniser = KaldiRecognizer(model, MIC_RATE)
+                    recogniser.AcceptWaveform(samples)
+                    return json.loads(recogniser.FinalResult()).get('text', '').strip()
             except Exception as e:
-                self.logger.warning(f"OpenAI speech to text failed, trying Vosk: {e}")
-        if self._vosk_available():
-            from vosk import KaldiRecognizer
-            if self._vosk_model is None:
-                from vosk import Model, SetLogLevel
-                SetLogLevel(-1)
-                self._vosk_model = Model(VOSK_MODEL)
-            recogniser = KaldiRecognizer(self._vosk_model, MIC_RATE)
-            recogniser.AcceptWaveform(audio[44:])  # Skip the WAV header
-            return json.loads(recogniser.FinalResult()).get('text', '').strip()
+                self.logger.warning(f"{engine} speech to text failed: {e}")
         return ''
+
+    def _moonshine_available(self):
+        if not hasattr(self, '_has_moonshine'):
+            try:
+                import importlib.util
+                self._has_moonshine = importlib.util.find_spec('moonshine_voice') is not None
+            except Exception:
+                self._has_moonshine = False
+        return self._has_moonshine
+
+    def _get_moonshine(self, engine='moonshine-small'):
+        """The Moonshine model for 'moonshine-small' or 'moonshine-tiny', loaded the first time (downloaded if
+        needed, which takes a minute). Returns None if it can't be loaded."""
+        if not self._moonshine_available():
+            return None
+        with self._moonshine_lock:
+            if engine in self._moonshine:
+                return self._moonshine[engine]
+            try:
+                from pathlib import Path
+                from moonshine_voice import Transcriber, get_model_for_language, ModelArch
+                arch = ModelArch.SMALL_STREAMING if engine == 'moonshine-small' else ModelArch.TINY_STREAMING
+                start = time.time()
+                path, arch = get_model_for_language('en', arch, cache_root=Path(MOONSHINE_DIR),
+                                                    on_progress=lambda *args: None)
+                self._moonshine[engine] = Transcriber(model_path=path, model_arch=arch)
+                self.logger.info(f"{engine} loaded in {time.time() - start:.1f} s")
+            except Exception as e:
+                self.logger.error(f"{engine} couldn't be loaded, using Vosk: {e}")
+                self._moonshine[engine] = None
+            return self._moonshine[engine]
 
     def _vosk_available(self):
         if not hasattr(self, '_has_vosk'):
@@ -706,6 +1193,50 @@ class VoiceAgentInterface():
             except Exception:
                 self._has_vosk = False
         return self._has_vosk
+
+    def _get_vosk_model(self):
+        """The Vosk model, loaded the first time. None if Vosk isn't installed."""
+        if not self._vosk_available():
+            return None
+        with self._vosk_lock:
+            if self._vosk_model is None:
+                from vosk import Model, SetLogLevel
+                SetLogLevel(-1)
+                self._vosk_model = Model(VOSK_MODEL)
+            return self._vosk_model
+
+    def _check_stop_word(self, chunk):
+        """
+        Always-on "stop": feeds the microphone to a Vosk recogniser that only knows STOP_WORDS (and some decoys).
+        When it hears one while the robot is busy (a task, a routine or a held drive button), it stops the robot
+        straight away, without the wake word or a language model.
+        """
+        if not self.settings.get('stop_word') or self.robot is None:
+            return
+        if self._stop_recogniser is None:
+            model = self._get_vosk_model()
+            if model is None:
+                return
+            from vosk import KaldiRecognizer
+            self._stop_recogniser = KaldiRecognizer(model, MIC_RATE, json.dumps(STOP_WORDS + STOP_DECOYS + ['[unk]']))
+        recogniser = self._stop_recogniser
+        if recogniser.AcceptWaveform(chunk):
+            words = json.loads(recogniser.Result()).get('text', '').split()
+        else:
+            words = json.loads(recogniser.PartialResult()).get('partial', '').split()
+        if not any(word in STOP_WORDS for word in words):
+            return
+        recogniser.Reset()
+        busy = getattr(self.robot, 'is_active', getattr(self.robot, 'is_busy', True))
+        if not busy or time.monotonic() - self._last_stop_word < 2.0:
+            return
+        self._last_stop_word = time.monotonic()
+        self.logger.info("stop word heard: stopping")
+        reply = self.run_command('stop')
+        self._heard_count += 1
+        self.transcript.append({'n': self._heard_count, 'time': datetime.now().strftime('%H:%M:%S'),
+                                'heard': 'stop (heard without the wake word)', 'reply': reply})
+        self.say(reply)
 
     def _record_sentence(self, mic, start_timeout):
         """
@@ -772,8 +1303,11 @@ class VoiceAgentInterface():
         self.listening = True
         self._listen_thread = threading.Thread(target=self._listen_loop, daemon=True, name='voice-listen')
         self._listen_thread.start()
+        engine = self.settings.get('speech_to_text', '')
+        if engine.startswith('moonshine'): # load it now, so the first sentence isn't slow
+            threading.Thread(target=self._get_moonshine, args=(engine,), daemon=True).start()
         if self.describe_backends()['speech_to_text'] == 'none':
-            self.logger.warning("No speech to text available (set an OpenAI API key or install Vosk), so only the "
+            self.logger.warning("No speech to text available (install Moonshine or Vosk), so only the "
                                 "wake word, chip command words and loud sounds are reported.")
 
     def stop_listening(self):
@@ -819,7 +1353,36 @@ class VoiceAgentInterface():
         self._chip_buffer = self._chip_buffer[start + 5:]
         return (packet[2], packet[3]) if packet[4] == 0xFB else None
 
+    def _say_prompt(self, text, fallback_wav):
+        """Says a short listening prompt ("I'm here") in the Piper voice, or plays fallback_wav if Piper can't be
+        used. The spoken WAV is kept for each voice so the prompt plays straight away next time."""
+        path = self._prompt_wav(text)
+        if not path:
+            path = fallback_wav if os.path.exists(fallback_wav) else None
+        if path:
+            self.play_sound(path, block=True)
+
+    def _prompt_wav(self, text):
+        """The cached Piper WAV for a prompt in the current voice (made the first time), or None."""
+        if not self._piper_available():
+            return None
+        key = (self.piper_voice, text)
+        cache = self.__dict__.setdefault('_prompt_cache', {})
+        if key not in cache or not os.path.exists(cache[key]):
+            try:
+                path = self._synthesise(text, 'piper')
+            except Exception as e:
+                self.logger.warning(f"couldn't make the '{text}' prompt: {e}")
+                return None
+            if not path:
+                return None
+            cache[key] = path
+        return cache[key]
+
     def _listen_loop(self):
+        # Make the prompts now so "I'm here" plays without a delay after the wake word
+        threading.Thread(target=lambda: [self._prompt_wav(t) for t in (WAKE_PHRASE, NO_VOICE_PHRASE)],
+                         daemon=True, name='voice-prompts').start()
         mic = MicStream()
         try:
             while self.listening:
@@ -831,6 +1394,12 @@ class VoiceAgentInterface():
                 self.sound_level = level = chunk_level(chunk)
                 if level > self.loud_threshold and self.on_loud_sound and not self.is_speaking() and not self.is_playing():
                     self._call(self.on_loud_sound, level)
+                if not self.is_speaking() and not self.is_playing(): # don't hear our own voice saying "stop"
+                    try:
+                        self._check_stop_word(chunk)
+                    except Exception as e:
+                        self.logger.error(f"stop word check failed, turning it off: {e}")
+                        self.settings['stop_word'] = False
 
                 if self.wake_word:
                     code = self._read_chip()
@@ -841,8 +1410,7 @@ class VoiceAgentInterface():
                         continue
                     self.logger.info("wake word heard")
                     self._call(self.on_wake)
-                    if os.path.exists(WAKE_SOUND):
-                        self.play_sound(WAKE_SOUND, block=True)  # "I'm here"
+                    self._say_prompt(WAKE_PHRASE, WAKE_SOUND)  # "I'm here"
                     mic.flush()
                     self.state = 'listening'
                     audio = self._record_sentence(mic, self.start_timeout)
@@ -875,8 +1443,8 @@ class VoiceAgentInterface():
 
     def _handle_audio(self, audio):
         if not audio:
-            if self.wake_word and os.path.exists(NO_VOICE_SOUND):
-                self.play_sound(NO_VOICE_SOUND, block=True)
+            if self.wake_word:
+                self._say_prompt(NO_VOICE_PHRASE, NO_VOICE_SOUND)
             return
         if os.path.exists(HEARD_SOUND):
             self.play_sound(HEARD_SOUND)
@@ -884,7 +1452,7 @@ class VoiceAgentInterface():
         text = self.speech_to_text(audio)
         if not text:
             if self.describe_backends()['speech_to_text'] == 'none':
-                self.say("I can hear you, but I need an API key or Vosk to understand words.")
+                self.say("I can hear you, but I need Moonshine or Vosk installed to understand words.")
             return
         print(f"Voice agent heard: {text}")
         self.logger.info(f"heard: {text}")
@@ -907,6 +1475,37 @@ class VoiceAgentInterface():
 
     #-------------------------------------------
     # Understanding and carrying out commands
+    def type_command(self, text, speak=True):
+        """
+        A command typed on the dashboard instead of spoken. It goes in the transcript and to the same brain as
+        speech (process_text), so the language model can use its tools: describe_view sends the camera picture to
+        GPT with an OpenAI key, or the detection data with OpenRouter. Runs in the background; the reply appears in
+        the transcript when it is ready.
+
+        Args:
+            text (str): The command, e.g. "turn left 90 degrees" or "what can you see?".
+            speak (bool, optional): True says the reply out loud as well.
+
+        Returns:
+            dict: The transcript line (its 'reply' is filled in later).
+        """
+        text = text.strip()
+        self.last_heard = text
+        self._heard_count += 1
+        line = {'n': self._heard_count, 'time': datetime.now().strftime('%H:%M:%S'), 'heard': text, 'reply': None,
+                'typed': True}
+        self.transcript.append(line)
+        self.logger.info(f"typed: {text}")
+
+        def run():
+            try:
+                line['reply'] = self.process_text(text, speak=speak)
+            except Exception as e:
+                self.logger.error(f"typed command failed: {e}")
+                line['reply'] = f"Sorry, something went wrong: {e}"
+        threading.Thread(target=run, daemon=True, name='typed_command').start()
+        return line
+
     def process_text(self, text, speak=True):
         """
         Understands a sentence, carries out any commands in it and works out a reply. Used by the listening thread,
@@ -921,8 +1520,15 @@ class VoiceAgentInterface():
         """
         with self._brain_lock:
             actions = []
-            client, model = self._chat_client()
             reply = None
+            quick = self._quick_command(text)
+            if quick:  # a simple command: do it straight away, without waiting for a language model
+                results = [str(self.run_command(name, **arguments)) for name, arguments in quick]
+                actions += [{'command': name, 'arguments': arguments, 'result': result}
+                            for (name, arguments), result in zip(quick, results)]
+                reply = ' '.join(results)
+                self._conversation.extend([{'role': 'user', 'content': text}, {'role': 'assistant', 'content': reply}])
+            client, model = (None, None) if quick else self._chat_client()
             if client:
                 try:
                     reply = self._llm_reply(client, model, text, actions)
@@ -950,7 +1556,7 @@ class VoiceAgentInterface():
             response = client.chat.completions.create(model=model, messages=messages, tools=tools, temperature=0.3)
             message = response.choices[0].message
             if not message.tool_calls:
-                reply = re.sub(r'<think>.*?</think>', '', message.content or '', flags=re.DOTALL).strip()
+                reply = clean_reply(message.content)
                 self._conversation.extend([{'role': 'user', 'content': text},
                                            {'role': 'assistant', 'content': reply}])
                 return reply or "Done."
@@ -966,9 +1572,27 @@ class VoiceAgentInterface():
                 messages.append({'role': 'tool', 'tool_call_id': call.id, 'content': str(result)})
         return "Sorry, that was too complicated for me."
 
+    def _quick_command(self, text):
+        """
+        A short, plain command the keyword matcher is sure about ("stop", "turn left 90 degrees", "open the claw"),
+        so it can be done at once. Questions, chat and anything with more than one step go to the language model.
+
+        Returns:
+            list: [(command name, arguments)], or [] to ask the language model.
+        """
+        text = normalise_command(text)
+        if not text or len(text.split()) > 7:
+            return []
+        if re.search(r"\b(and|then|after|before|why|how|who|when|where|which|what|joke|story|explain|if|could|would|should|tell)\b", text):
+            return []
+        matches = self._match_keywords(text)
+        if any(name in ('greet', 'describe_view') for name, _ in matches):
+            return []  # better answered by the language model
+        return matches
+
     def _keyword_reply(self, text, actions):
         """The offline backup: recognises simple commands by their words (see _match_keywords)."""
-        matches = self._match_keywords(text.lower())
+        matches = self._match_keywords(normalise_command(text))
         if not matches:
             return "Sorry, I don't know how to do that yet."
         results = []
@@ -1262,22 +1886,72 @@ class VoiceAgentInterface():
         return f"My battery is at {volts:.1f} volts." if volts else "I couldn't read the battery."
 
     def _cmd_describe_view(self, question="What can you see?"):
-        """Hiwonder's describe_current_view: sends the camera picture and the question to a vision model."""
+        """
+        Hiwonder's describe_current_view: answers a question about what the robot can see.
+          - With an OpenAI key, the camera picture goes to GPT (VISION_MODEL), with the detections as extra hints.
+          - Without one (or if GPT fails), the chosen language model (OpenRouter / Ollama) is given the data from
+            the camera detectors that are on (objects, faces, pose, colours, line, depth) as text instead.
+          - With no language model at all, the detections are read out directly.
+        """
         camera = getattr(self._need_robot(), 'CAMERA', None)
-        frame = camera.get_rgb_frame() if camera else None
-        if frame is None:
+        if camera is None:
             return "I can't see anything, my camera isn't running."
-        client = self._openai()
-        if client is None:
-            return "I need an OpenAI API key to describe what I see."
-        import cv2
-        ok, jpeg = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
-        image = 'data:image/jpeg;base64,' + base64.b64encode(jpeg.tobytes()).decode()
-        response = client.chat.completions.create(model=VISION_MODEL, max_tokens=120, messages=[
-            {'role': 'system', 'content': "You are a robot's eyes. Answer in one or two short spoken sentences."},
-            {'role': 'user', 'content': [{'type': 'text', 'text': question},
-                                         {'type': 'image_url', 'image_url': {'url': image}}]}])
-        return response.choices[0].message.content.strip()
+        frame = camera.get_rgb_frame()
+        height, width = frame.shape[:2] if frame is not None else (480, 640)
+        detectors = camera.get_detectors()
+        detections = camera.get_detection_data()
+        seen = describe_detections(detectors, detections, width)
+        context = ("My camera detectors report: " + " ".join(seen)) if seen else "None of my camera detectors are on."
+
+        # 1. GPT vision, when there is an OpenAI key and a picture
+        openai = self._openai()
+        if openai and frame is not None:
+            try:
+                import cv2
+                ok, jpeg = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                image = 'data:image/jpeg;base64,' + base64.b64encode(jpeg.tobytes()).decode()
+                messages = [{'role': 'system', 'content': "You are a robot's eyes. Answer in one or two short spoken "
+                             "sentences. Detector results may help (distances especially) but trust the picture."},
+                            {'role': 'user', 'content': [{'type': 'text', 'text': f"{question}\n\n({context})"},
+                                                         {'type': 'image_url', 'image_url': {'url': image}}]}]
+                response = openai.chat.completions.create(model=VISION_MODEL, max_tokens=120, messages=messages)
+                reply = clean_reply(response.choices[0].message.content)
+                if reply:
+                    return reply
+            except Exception as e:
+                self.logger.warning(f"GPT vision failed, using the detection data instead: {e}")
+
+        # 2. The chosen language model, with the detection data: cleaned-up JSON for OpenRouter's bigger models,
+        #    plain sentences for the small models Ollama runs on the Pi
+        client, model = self._chat_client()
+        if client is not None:
+            if self.settings.get('provider') == 'openrouter' and detectors:
+                data = json.dumps(clean_detections(detectors, detections, width, height), separators=(',', ':'))
+                context = ("My camera detectors' latest results (JSON). 'position' is where it is in the picture, "
+                           "'box_percent' how much of the picture it covers (bigger is usually closer), 'distance' "
+                           "is in mm, 'found' false means nothing was found:\n" + data)
+            messages = [{'role': 'system', 'content':
+                         "You are a small robot answering a question about what your camera sees. You can't see the "
+                         "picture itself, only what your camera detectors report, given below. Positions are in the "
+                         "picture (left, centre, right). Answer only from that data in one or two short spoken "
+                         "sentences, without numbers like scores, pixels or percentages. Give distances in "
+                         "centimetres or metres. Don't make up anything that isn't in it. "
+                         "If nothing was found, say so; if no detectors are on, say you'd need one turned on, "
+                         "such as object detection."},
+                        {'role': 'user', 'content': f"{context}\n\nQuestion: {question}"}]
+            try:
+                for _ in range(2):  # OpenRouter's free router sometimes picks a model that sends back nothing
+                    response = client.chat.completions.create(model=model, max_tokens=120, messages=messages)
+                    reply = clean_reply(response.choices[0].message.content)
+                    if reply:
+                        return reply
+            except Exception as e:
+                self.logger.warning(f"language model failed, reading out the detections: {e}")
+
+        # 3. No language model: read the detections out
+        if not detectors:
+            return "None of my camera detectors are on. Turn on object detection and ask me again."
+        return " ".join(seen)
 
     #-------------------------------------------
     def get_status(self):

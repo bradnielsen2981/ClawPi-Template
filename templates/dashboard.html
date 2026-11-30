@@ -234,11 +234,69 @@
                         <div class="progress flex-grow-1 voice-level" role="progressbar" aria-label="Microphone loudness" aria-valuemin="0" aria-valuemax="100">
                             <div id="voice_level" class="progress-bar" style="width: 0%"></div>
                         </div>
+                        <button id="mic_monitor_button" type="button" class="btn btn-sm btn-outline-secondary py-0" title="Hear the robot's microphone in this browser" aria-label="Hear the robot's microphone" aria-pressed="false">
+                            <i class="fa-solid fa-headphones" aria-hidden="true"></i> Hear mic
+                        </button>
                     </div>
                     <div id="voice_transcript" class="voice-transcript" aria-live="polite">
                         <p class="text-body-secondary mb-0">Press Listen, say "Hello Hiwonder", wait for "I'm here", then give a command.</p>
                     </div>
+                    <!-- Type a command instead of saying it: it goes to the same language model as speech -->
+                    <form id="type_command_form" class="mt-2" autocomplete="off">
+                        <div class="input-group input-group-sm">
+                            <input id="type_command_input" type="text" class="form-control" maxlength="500"
+                                   placeholder="Type a command, e.g. what can you see?" aria-label="Type a command">
+                            <button id="type_command_button" type="submit" class="btn btn-primary" title="Send to the robot's language model">
+                                <i class="fa-solid fa-paper-plane" aria-hidden="true"></i> Send
+                            </button>
+                        </div>
+                        <div class="form-check form-check-inline small mt-1">
+                            <input id="type_command_speak" class="form-check-input" type="checkbox" checked>
+                            <label class="form-check-label" for="type_command_speak">Say the reply out loud</label>
+                        </div>
+                    </form>
                     <p id="voice_backends" class="small text-body-secondary mt-2 mb-0"></p>
+
+                    <!-- Brain: the language model that understands what is said, its API key, and the speech engines -->
+                    <hr>
+                    <h3 class="h6 mb-2">Brain</h3>
+                    <form id="llm_form" autocomplete="off">
+                        <label for="llm_provider" class="form-label small mb-1">Language model</label>
+                        <select id="llm_provider" class="form-select form-select-sm mb-2"></select>
+                        <div id="llm_model_row">
+                            <label for="llm_model" class="form-label small mb-1">Model</label>
+                            <input id="llm_model" type="text" class="form-control form-control-sm mb-2" list="llm_model_list" spellcheck="false">
+                            <datalist id="llm_model_list"></datalist>
+                        </div>
+                        <div id="llm_key_row">
+                            <label for="llm_api_key" class="form-label small mb-1 d-flex">API key
+                                <a id="llm_key_link" class="ms-auto small" href="#" target="_blank" rel="noopener">get a key</a>
+                            </label>
+                            <div class="input-group input-group-sm mb-2">
+                                <input id="llm_api_key" type="password" class="form-control" autocomplete="new-password" spellcheck="false" aria-label="API key">
+                                <button id="llm_clear_key" type="button" class="btn btn-outline-secondary" title="Remove the saved key">
+                                    <i class="fa-solid fa-trash-can" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="d-flex gap-2 mb-2">
+                            <button id="llm_save" type="submit" class="btn btn-sm btn-primary">
+                                <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save
+                            </button>
+                            <button id="llm_test" type="button" class="btn btn-sm btn-outline-primary">
+                                <i class="fa-solid fa-vial" aria-hidden="true"></i> Test
+                            </button>
+                        </div>
+                    </form>
+                    <p id="llm_note" class="small text-body-secondary mb-3" aria-live="polite"></p>
+                    <label for="stt_engine" class="form-label small mb-1">Speech to text</label>
+                    <select id="stt_engine" class="form-select form-select-sm mb-2"></select>
+                    <label for="voice_engine" class="form-label small mb-1">Speak with</label>
+                    <select id="voice_engine" class="form-select form-select-sm mb-2"></select>
+                    <div class="form-check form-switch">
+                        <input id="stop_word_switch" class="form-check-input" type="checkbox" role="switch">
+                        <label class="form-check-label small" for="stop_word_switch">Hear "stop" without "Hello Hiwonder" (while the robot is busy)</label>
+                    </div>
 
                     <!-- Voice and volume: pick a Piper voice, try it out with a test phrase, and set the speaker volume -->
                     <hr>

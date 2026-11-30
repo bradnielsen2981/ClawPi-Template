@@ -13,3 +13,6 @@ core
 
 # Log files - written fresh every time the app runs (see interfaces/loggerinterface.py)
 logs/*.log
+
+# API keys and LLM settings saved from the dashboard (see interfaces/voiceagentinterface.py) - never commit these
+secrets/
