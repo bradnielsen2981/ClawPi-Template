@@ -107,6 +107,11 @@ CAMERA_PAN_HOME = 1500
 # moves the camera the same way as set_camera_pan(+x) / set_camera_tilt(+x)).
 CAMERA_PAN_TRIM = 0.0
 CAMERA_TILT_TRIM = 0.0
+
+# Furthest the camera may pan (left/right) or tilt (up/down), in degrees
+# either side of straight ahead. Every camera command is clamped to this.
+CAMERA_ANGLE_LIMIT = 60
+CAMERA_TILT_DOWN_LIMIT = -33   # the camera may not tilt down further than this
 CLAW_LIFT_DOWN = 1200
 CLAW_LIFT_UP = 1800
 CLAW_CLOSED = 1700
@@ -498,7 +503,8 @@ class ClawPi:
     # Camera gimbal
     # ------------------------------------------------------------------ #
     @staticmethod
-    def _camera_pulse(angle, trim):
+    def _camera_pulse(angle, trim, low=-CAMERA_ANGLE_LIMIT):
+        angle = _clamp(angle, low, CAMERA_ANGLE_LIMIT)
         angle = _clamp(angle + trim, -90, 90)
         return SERVO_CENTER + angle / 90.0 * 1000
 
@@ -506,7 +512,7 @@ class ClawPi:
         """Point the camera (degrees, 0/0 = straight ahead, trim applied)."""
         self.set_servos({
             CAMERA_PAN_SERVO_ID: self._camera_pulse(pan, CAMERA_PAN_TRIM),
-            CAMERA_TILT_SERVO_ID: self._camera_pulse(tilt, CAMERA_TILT_TRIM),
+            CAMERA_TILT_SERVO_ID: self._camera_pulse(tilt, CAMERA_TILT_TRIM, CAMERA_TILT_DOWN_LIMIT),
         }, duration, wait)
 
     def set_camera_pan(self, angle, duration=0.5, wait=False):
@@ -517,7 +523,7 @@ class ClawPi:
     def set_camera_tilt(self, angle, duration=0.5, wait=False):
         """Tilt the camera up/down (degrees, 0 = level)."""
         self.set_servo(CAMERA_TILT_SERVO_ID,
-                       self._camera_pulse(angle, CAMERA_TILT_TRIM), duration, wait)
+                       self._camera_pulse(angle, CAMERA_TILT_TRIM, CAMERA_TILT_DOWN_LIMIT), duration, wait)
 
     def center_camera(self, duration=0.5, wait=False):
         """Point the camera straight ahead (pan 0, tilt 0)."""

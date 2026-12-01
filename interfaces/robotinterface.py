@@ -17,7 +17,7 @@ from contextlib import contextmanager
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 
 from clawpiinterface import (ClawPi, SERVO_LIMITS, CAMERA_PAN_SERVO_ID, CAMERA_TILT_SERVO_ID, CAMERA_PAN_TRIM,
-                             CAMERA_TILT_TRIM, CLAW_GRIP_SERVO_ID, CLAW_LIFT_SERVO_ID, CLAW_OPEN, CLAW_CLOSED,
+                             CAMERA_TILT_TRIM, CAMERA_ANGLE_LIMIT, CAMERA_TILT_DOWN_LIMIT, CLAW_GRIP_SERVO_ID, CLAW_LIFT_SERVO_ID, CLAW_OPEN, CLAW_CLOSED,
                              CLAW_LIFT_UP, CLAW_LIFT_DOWN)
 from camerainterface import CameraInterface
 from lidarinterface import LidarInterface
@@ -59,16 +59,16 @@ HOLD_DRIVES = {
 
 # Held camera moves: (pan direction, tilt direction). Positive pan = left, positive tilt = up.
 CAMERA_SPEED = 60   # degrees per second while held
-CAMERA_LIMIT = 90   # never more than 90 degrees left/right/up/down
+CAMERA_LIMIT = CAMERA_ANGLE_LIMIT   # never more than 60 degrees left/right/up/down
 HOLD_CAMERA = {'camera_left': (1, 0), 'camera_right': (-1, 0), 'camera_up': (0, 1), 'camera_down': (0, -1)}
 
-def _camera_range(servo_id, trim):
-    """The camera angles (degrees) a gimbal servo can really reach, inside +/- CAMERA_LIMIT."""
+def _camera_range(servo_id, trim, lowest=-CAMERA_LIMIT):
+    """The camera angles (degrees) a gimbal servo can really reach, between lowest and CAMERA_LIMIT."""
     low, high = SERVO_LIMITS[servo_id]
     to_angle = lambda pulse: (pulse - 1500) / 1000 * 90 - trim
-    return max(-CAMERA_LIMIT, to_angle(low)), min(CAMERA_LIMIT, to_angle(high))
+    return max(lowest, to_angle(low)), min(CAMERA_LIMIT, to_angle(high))
 PAN_RANGE = _camera_range(CAMERA_PAN_SERVO_ID, CAMERA_PAN_TRIM)
-TILT_RANGE = _camera_range(CAMERA_TILT_SERVO_ID, CAMERA_TILT_TRIM)
+TILT_RANGE = _camera_range(CAMERA_TILT_SERVO_ID, CAMERA_TILT_TRIM, CAMERA_TILT_DOWN_LIMIT)
 
 # Held claw moves: (servo, direction, lowest pulse, highest pulse, pulse if not moved yet)
 CLAW_SPEED = 500    # microseconds of servo pulse per second while held (about 1 s from closed to open)
@@ -97,6 +97,8 @@ class SilentSound():
     def stop_speaking(self): pass
     def start_listening(self, *args, **kwargs): print("[sound off] can't listen, the voice agent didn't start")
     def stop_listening(self): pass
+    def start_wake_word_watch(self): pass
+    def stop_wake_word_watch(self): pass
     def stop(self): pass
 
 class RobotInterface(ClawPi):
@@ -128,10 +130,11 @@ class RobotInterface(ClawPi):
         self.logger = get_logger('Robot') # logs/robot.log
 
         # Speaker, music and voice commands through the WonderEcho Pro (see voiceagentinterface.py).
-        # It only listens for "Hello Hiwonder" once ROBOT.SOUND.start_listening() is called.
+        # Saying "Hello Hiwonder" turns listening on (the dashboard's Listen button does the same).
         try:
             from voiceagentinterface import VoiceAgentInterface
             self.SOUND = VoiceAgentInterface(robot=self, name='Wally')
+            self.SOUND.start_wake_word_watch()
         except Exception as e:
             self.logger.error(f"Voice agent failed to start, sound is off: {e}")
             self.SOUND = SilentSound()
@@ -571,6 +574,7 @@ class RobotInterface(ClawPi):
         self._hold_quit.set() # end the dashboard safety loop before the ROS connection goes
         if self._hold_thread is not threading.current_thread():
             self._hold_thread.join(timeout=1.0)
+        self.SOUND.stop_wake_word_watch()
         self.SOUND.stop_listening() # no more voice commands once the robot is shutting down (it can still speak)
         # Stop in reverse order of creation: mapping uses the lidar and camera, which all use the ROS connection
         if self._mapping is not None:

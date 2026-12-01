@@ -520,6 +520,8 @@ class VoiceAgentInterface():
         self.on_chip_command = None
         self._listen_thread = None
         self._serial = None
+        self._wake_watching = False       # See start_wake_word_watch()
+        self._wake_watch_thread = None
         self._brain_lock = threading.Lock()
         self._conversation = deque(maxlen=12)  # Recent chat turns, so follow-up questions make sense
 
@@ -1298,8 +1300,8 @@ class VoiceAgentInterface():
         self.on_wake, self.on_heard = on_wake or self.on_wake, on_heard or self.on_heard
         self.on_loud_sound = on_loud_sound or self.on_loud_sound
         self.on_chip_command = on_chip_command or self.on_chip_command
-        if wake_word:
-            self._open_serial()
+        if wake_word and not self._open_serial():
+            self.wake_word = False
         self.listening = True
         self._listen_thread = threading.Thread(target=self._listen_loop, daemon=True, name='voice-listen')
         self._listen_thread.start()
@@ -1316,25 +1318,86 @@ class VoiceAgentInterface():
         if self._listen_thread is not None:
             self._listen_thread.join(timeout=3)
             self._listen_thread = None
-        if self._serial is not None:
+        if self._serial is not None and not self._wake_watching: # the wake word watch keeps using it
             self._serial.close()
             self._serial = None
 
     def stop(self):
-        """Stops listening, speaking and any sound. Call when finished."""
+        """Stops listening, watching for the wake word, speaking and any sound. Call when finished."""
+        self.stop_wake_word_watch()
         self.stop_listening()
         self.stop_speaking()
 
-    def _open_serial(self):
+    def _open_serial(self, quiet=False):
+        """Opens the WonderEcho's serial port (if it isn't open already). Returns True if it is open."""
+        if self._serial is not None:
+            return True
         import serial
         try:
             self._serial = serial.Serial(SERIAL_PORT, SERIAL_BAUD, timeout=0)
             self._serial.reset_input_buffer()
+            return True
         except Exception as e:
             self._serial = None
-            self.logger.warning(f"Can't open the WonderEcho serial port {SERIAL_PORT} ({e}); "
-                                f"listening without the wake word")
-            self.wake_word = False
+            if not quiet:
+                self.logger.warning(f"Can't open the WonderEcho serial port {SERIAL_PORT} ({e}); "
+                                    f"listening without the wake word")
+            return False
+
+    #-------------------------------------------
+    # "Hello Hiwonder" while listening is off
+    def start_wake_word_watch(self):
+        """
+        Watches for "Hello Hiwonder" in the background while listening is off. Hearing it says "I'm here" and
+        turns listening on without the wake word (the same as pressing Listen on the dashboard), so commands
+        are heard straight away until stop_listening(). Only reads the WonderEcho chip's serial port, not the mic.
+        """
+        if self._wake_watch_thread is not None:
+            return
+        self._wake_watching = True
+        self._wake_watch_thread = threading.Thread(target=self._wake_watch_loop, daemon=True, name='voice-wake-watch')
+        self._wake_watch_thread.start()
+
+    def stop_wake_word_watch(self):
+        """Stops watching for "Hello Hiwonder" while listening is off."""
+        self._wake_watching = False
+        if self._wake_watch_thread is not None:
+            self._wake_watch_thread.join(timeout=2)
+            self._wake_watch_thread = None
+        if self._serial is not None and not self.listening:
+            self._serial.close()
+            self._serial = None
+
+    def _wake_watch_loop(self):
+        warned = False
+        while self._wake_watching:
+            if self.listening: # the listening thread has the chip while it runs
+                time.sleep(0.2)
+                continue
+            if not self._open_serial(quiet=warned):
+                warned = True
+                time.sleep(10) # try again later (e.g. the WonderEcho was plugged in after start-up)
+                continue
+            try:
+                code = self._read_chip()
+            except Exception as e:
+                self.logger.warning(f"Wake word watch: can't read {SERIAL_PORT} ({e})")
+                try:
+                    self._serial.close()
+                except Exception:
+                    pass
+                self._serial = None
+                time.sleep(5)
+                continue
+            if code is None:
+                time.sleep(0.05)
+                continue
+            if code != WAKE_PACKET or self.listening or not self._wake_watching:
+                continue # chip command words only count while listening
+            self.logger.info("wake word heard: listening")
+            self._call(self.on_wake)
+            self._say_prompt(WAKE_PHRASE, WAKE_SOUND)  # "I'm here"
+            self.start_listening(wake_word=False)
 
     def _read_chip(self):
         """Reads the WonderEcho's serial port. Returns the (byte3, byte4) code of a whole packet, or None."""

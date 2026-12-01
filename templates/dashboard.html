@@ -239,7 +239,7 @@
                         </button>
                     </div>
                     <div id="voice_transcript" class="voice-transcript" aria-live="polite">
-                        <p class="text-body-secondary mb-0">Press Listen, say "Hello Hiwonder", wait for "I'm here", then give a command.</p>
+                        <p class="text-body-secondary mb-0">Press Listen and give a command, or say "Hello Hiwonder" at any time to start listening.</p>
                     </div>
                     <!-- Type a command instead of saying it: it goes to the same language model as speech -->
                     <form id="type_command_form" class="mt-2" autocomplete="off">
@@ -258,9 +258,9 @@
                     <p id="voice_backends" class="small text-body-secondary mt-2 mb-0"></p>
 
                     <!-- Brain: the language model that understands what is said, its API key, and the speech engines -->
-                    <hr>
-                    <h3 class="h6 mb-2">Brain</h3>
-                    <form id="llm_form" autocomplete="off">
+                    <details id="brain_settings" class="picture-settings mt-3">
+                    <summary>Brain</summary>
+                    <form id="llm_form" class="mt-2" autocomplete="off">
                         <label for="llm_provider" class="form-label small mb-1">Language model</label>
                         <select id="llm_provider" class="form-select form-select-sm mb-2"></select>
                         <div id="llm_model_row">
@@ -297,11 +297,12 @@
                         <input id="stop_word_switch" class="form-check-input" type="checkbox" role="switch">
                         <label class="form-check-label small" for="stop_word_switch">Hear "stop" without "Hello Hiwonder" (while the robot is busy)</label>
                     </div>
+                    </details>
 
                     <!-- Voice and volume: pick a Piper voice, try it out with a test phrase, and set the speaker volume -->
-                    <hr>
-                    <h3 class="h6 mb-2">Voice and volume</h3>
-                    <label for="piper_voice_select" class="form-label small mb-1">Piper voice</label>
+                    <details id="voice_volume_settings" class="picture-settings mt-2">
+                    <summary>Voice and volume</summary>
+                    <label for="piper_voice_select" class="form-label small mt-2 mb-1">Piper voice</label>
                     <select id="piper_voice_select" class="form-select form-select-sm mb-2" aria-label="Piper voice">
                         <option value="">loading...</option>
                     </select>
@@ -321,6 +322,7 @@
                         <i class="fa-solid fa-volume-high text-body-secondary" aria-hidden="true"></i>
                     </div>
                     <p id="voice_settings_note" class="small text-body-secondary mt-2 mb-0"></p>
+                    </details>
                 </div>
             </div>
         </div>

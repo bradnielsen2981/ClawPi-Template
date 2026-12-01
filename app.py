@@ -280,7 +280,7 @@ def start_listening():
     if not robot:
         return jsonify({'message':'robot not loaded'})
     app.logger.info('start listening')
-    robot.SOUND.start_listening()
+    robot.SOUND.start_listening(wake_word=False) # Listen = hear commands straight away, no "Hello Hiwonder"
     return jsonify({'message':'listening', 'listening':getattr(robot.SOUND, 'listening', False)})
 
 @app.route('/stop_listening', methods=['POST'])
