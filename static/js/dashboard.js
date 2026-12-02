@@ -87,6 +87,24 @@ async function heartbeat()
 }
 setInterval(heartbeat, 15000);
 
+//---FACE TRACKING--------------------------------------------------------------------
+// One button: starts the face_tracking routine, or stops it while it runs. Its look follows the robot's
+// routine (from /sensor_data), so it is right even when tracking was started by voice or ended by itself.
+var face_tracking_on = false;
+function show_face_tracking(on)
+{
+    face_tracking_on = on;
+    face_tracking_button.className = 'btn ' + (on ? 'btn-primary' : 'btn-outline-primary');
+    face_tracking_button.innerHTML = '<i class="fa-solid ' + (on ? 'fa-stop' : 'fa-face-smile') +
+                                     '" aria-hidden="true"></i> ' + (on ? 'Stop tracking' : 'Track face');
+    face_tracking_button.setAttribute('aria-label', on ? 'Stop face tracking' : 'Start face tracking');
+}
+face_tracking_button.onclick = async function () {
+    end_hold();
+    if (face_tracking_on) { show_face_tracking(false); await post('/stop', {}); }
+    else { show_face_tracking(true); await post('/start_face_tracking', {}); }
+};
+
 //---SENDING TO THE SERVER------------------------------------------------------------
 // Posts form fields to a Flask route and returns its JSON reply (or {message: ...} if it failed)
 async function post(url, fields)
@@ -408,6 +426,7 @@ function robot_shut_itself_down(reason)
 
 function show_sensor_data(reply)
 {
+    show_face_tracking(reply.routine == 'face_tracking');
     var v = reply.voltage;
     sensor_voltage.textContent = v == null ? 'no reading' : v.toFixed(2) + ' V';
     sensor_voltage.className = 'data-chip' + (v != null && v < LOW_VOLTAGE ? ' chip-low' : '');

@@ -148,6 +148,17 @@ def start_automated_search():
     ROBOT.start_task('automated_search')
     return jsonify({'message':'automated search started'})
 
+# Start the face tracking routine (interfaces/robot_routines/face_tracking.py): the camera pans and tilts to keep
+# the biggest face in the middle of the picture. Like the task above it runs on its own thread; Stop ends it.
+FACE_TRACKING_TIMELIMIT = 300 # seconds before tracking stops by itself
+
+@app.route('/start_face_tracking', methods=['GET','POST'])
+def start_face_tracking():
+    if not ROBOT:
+        return jsonify({'message':'robot not loaded'})
+    ROBOT.start_routine('face_tracking', timelimit=FACE_TRACKING_TIMELIMIT)
+    return jsonify({'message':'face tracking started'})
+
 # DASHBOARD HOLD-DOWN BUTTONS (movement, claw, camera pan/tilt)----------------------------
 # The dashboard sends /hold every 0.5 s while a button is held and /release when it is let go.
 # If the robot hears nothing for 3 seconds it stops by itself (see HOLD_TIMEOUT in robotinterface.py).
