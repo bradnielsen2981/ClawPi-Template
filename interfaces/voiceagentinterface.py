@@ -1240,20 +1240,31 @@ class VoiceAgentInterface():
                                 'heard': 'stop (heard without the wake word)', 'reply': reply})
         self.say(reply)
 
-    def _record_sentence(self, mic, start_timeout):
+    def _record_sentence(self, mic, start_timeout, noise=None, already_heard=()):
         """
         Records one sentence: waits up to start_timeout seconds for speech to start, then records until
         silence_seconds of quiet (or max_record_seconds).
+
+        Args:
+            noise (float, optional): How loud the room is when nobody talks. Without it, it is measured from
+                the next 0.3 s, so only leave it out when nobody has started talking yet (e.g. after "I'm here").
+            already_heard (list, optional): Chunks just heard, ending with the one that set this off, so the
+                start of the speech isn't lost.
 
         Returns:
             bytes: The samples (with a little audio from just before the speech started), or b'' if none.
         """
         chunk_time = CHUNK / MIC_RATE
         before = deque(maxlen=int(0.3 / chunk_time))  # Keeps the start of the first word
-        # Learn how loud the room is from the first 0.3 s
-        noise = [chunk_level(mic.read()) for _ in range(10)]
-        threshold = max(600.0, 2.5 * float(np.median(noise)))
+        if noise is None: # Learn how loud the room is from the first 0.3 s
+            noise = float(np.median([chunk_level(mic.read()) for _ in range(10)]))
+        threshold = max(600.0, 2.5 * noise)
         recorded, quiet_time, started = [], 0.0, None
+        for chunk in already_heard:
+            before.append(chunk)
+        if already_heard and chunk_level(already_heard[-1]) > threshold:
+            started = time.monotonic() # speech has already started
+            recorded.extend(before)
         deadline = time.monotonic() + start_timeout
         while self.listening or self._listen_thread is None:
             chunk = mic.read()
@@ -1447,6 +1458,8 @@ class VoiceAgentInterface():
         threading.Thread(target=lambda: [self._prompt_wav(t) for t in (WAKE_PHRASE, NO_VOICE_PHRASE)],
                          daemon=True, name='voice-prompts').start()
         mic = MicStream()
+        recent = deque(maxlen=10)        # the last 0.3 s, so the start of a sentence isn't lost (Listen mode)
+        room_levels = deque(maxlen=100)  # loudness of the last 3 s without talking, to tell speech from the room
         try:
             while self.listening:
                 self.state = 'waiting for "Hello Hiwonder"' if self.wake_word else 'listening'
@@ -1477,10 +1490,16 @@ class VoiceAgentInterface():
                     mic.flush()
                     self.state = 'listening'
                     audio = self._record_sentence(mic, self.start_timeout)
-                elif level > 600 and not self.is_speaking() and not self.is_playing():
-                    audio = self._record_sentence(mic, 0.5)
                 else:
-                    continue
+                    recent.append(chunk)
+                    if self.is_speaking() or self.is_playing():
+                        continue
+                    room = float(np.median(room_levels)) if room_levels else 0.0
+                    if level <= max(600.0, 2.5 * room):
+                        room_levels.append(level)
+                        continue
+                    audio = self._record_sentence(mic, 0.5, noise=room, already_heard=list(recent))
+                    recent.clear()
 
                 if self.listening:
                     self._handle_audio(audio)
@@ -1696,6 +1715,11 @@ class VoiceAgentInterface():
             return [('stop', {})]
         if re.search(r'\b(spin|turn) (all the way )?around\b|full (turn|circle)|360', text):
             return [('turn', {'degrees': 360 if re.search(r'spin|full|360', text) else 180})]
+        # "look up", "look down 30 degrees", "tilt the camera up" (checked before driving, so "look down" isn't a move)
+        found = re.search(r'\blook (up|down)\b|\b(?:tilt|point|move) (?:the |your )?(?:camera|head) (up|down)\b'
+                          r'|\btilt (up|down)\b', text)
+        if found:
+            return [('look', {'direction': next(g for g in found.groups() if g), 'degrees': degrees})]
         if re.search(r'\bturn\b|\brotate\b', text) and re.search(r'\b(left|right)\b', text):
             sign = 1 if 'left' in text else -1
             return [('turn', {'degrees': sign * (degrees or 90)})]
@@ -1842,6 +1866,9 @@ class VoiceAgentInterface():
                          {'action': dict(string, enum=['open', 'close'])})
         self.add_command('arm', self._cmd_arm, "Raise or lower the claw's arm.",
                          {'action': dict(string, enum=['raise', 'lower'])})
+        self.add_command('look', self._cmd_look,
+            "Tilt the camera (the robot's head) up or down. Degrees is how far to tilt; defaults to 20.",
+            {'direction': dict(string, enum=['up', 'down']), 'degrees': number})
         self.add_command('pick_up', self._cmd_pick_up, "Pick up the object in front of the claw.")
         self.add_command('put_down', self._cmd_put_down, "Put down whatever the claw is holding.")
         self.add_command('show_emotion', self._cmd_emotion, "Show a face on the robot's screen.",
@@ -1917,6 +1944,15 @@ class VoiceAgentInterface():
             return refusal
         robot.open_claw() if action == 'open' else robot.close_claw()
         return f"Claw {'opened' if action == 'open' else 'closed'}."
+
+    def _cmd_look(self, direction='up', degrees=None):
+        robot = self._need_robot()
+        step = abs(float(degrees or 20)) * (1 if direction == 'up' else -1)
+        before = robot.get_camera_angles()
+        pan, tilt = robot.point_camera(robot.camera_pan, robot.camera_tilt + step) # kept inside the gimbal's limits
+        if (pan, tilt) == before:
+            return f"I can't look any further {direction}."
+        return f"I looked {direction}."
 
     def _cmd_arm(self, action='raise'):
         robot = self._need_robot()

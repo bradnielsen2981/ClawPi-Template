@@ -70,13 +70,13 @@ def _camera_range(servo_id, trim, lowest=-CAMERA_LIMIT):
 PAN_RANGE = _camera_range(CAMERA_PAN_SERVO_ID, CAMERA_PAN_TRIM)
 TILT_RANGE = _camera_range(CAMERA_TILT_SERVO_ID, CAMERA_TILT_TRIM, CAMERA_TILT_DOWN_LIMIT)
 
-# Held claw moves: (servo, direction, lowest pulse, highest pulse, pulse if not moved yet)
-CLAW_SPEED = 500    # microseconds of servo pulse per second while held (about 1 s from closed to open)
+# Held claw moves: (servo, direction, lowest pulse, highest pulse)
+CLAW_SPEED = 500    # microseconds of servo pulse per second while held (about 1.3 s from closed to open)
 HOLD_CLAW = {
-    'claw_open':  (CLAW_GRIP_SERVO_ID, 1, CLAW_CLOSED, CLAW_OPEN, CLAW_OPEN),
-    'claw_close': (CLAW_GRIP_SERVO_ID, -1, CLAW_CLOSED, CLAW_OPEN, CLAW_OPEN),
-    'claw_raise': (CLAW_LIFT_SERVO_ID, 1, CLAW_LIFT_DOWN, CLAW_LIFT_UP, CLAW_LIFT_DOWN),
-    'claw_lower': (CLAW_LIFT_SERVO_ID, -1, CLAW_LIFT_DOWN, CLAW_LIFT_UP, CLAW_LIFT_DOWN),
+    'claw_open':  (CLAW_GRIP_SERVO_ID, 1, CLAW_CLOSED, CLAW_OPEN),
+    'claw_close': (CLAW_GRIP_SERVO_ID, -1, CLAW_CLOSED, CLAW_OPEN),
+    'claw_raise': (CLAW_LIFT_SERVO_ID, 1, CLAW_LIFT_DOWN, CLAW_LIFT_UP),
+    'claw_lower': (CLAW_LIFT_SERVO_ID, -1, CLAW_LIFT_DOWN, CLAW_LIFT_UP),
 }
 HOLD_ACTIONS = set(HOLD_DRIVES) | set(HOLD_CAMERA) | set(HOLD_CLAW)
 
@@ -140,6 +140,14 @@ class RobotInterface(ClawPi):
             self.SOUND = SilentSound()
 
         super().__init__() # connects to the robot through ROS 2
+
+        # Start with the claw wide open. Nothing else sets it at boot, and the board's power-on pulse (1500 us) is
+        # at the fully-closed end for the claw, where the jaws can press together and stall the servo. This also
+        # gives the dashboard's hold-to-move claw buttons a known starting point.
+        try:
+            self.open_claw(duration=1.0, wait=False)
+        except Exception as e:
+            self.logger.error(f"Could not open the claw at startup: {e}")
 
         self.CAMERA = CameraInterface(node=self.node) # shares the robot's ROS connection
         self.CAMERA.start()
@@ -489,8 +497,14 @@ class RobotInterface(ClawPi):
             step = CAMERA_SPEED * period
             self.point_camera(self.camera_pan + pan_dir * step, self.camera_tilt + tilt_dir * step, duration=period)
         elif action in HOLD_CLAW:
-            servo, direction, low, high, start = HOLD_CLAW[action]
-            pulse = self.get_servo_position(servo) or start
+            servo, direction, low, high = HOLD_CLAW[action]
+            pulse = self.get_servo_position(servo)
+            if pulse is None:
+                # Nothing sent to this servo yet, so where it is is unknown (guessing an end made the first
+                # press do nothing). Head for the end the button points at, at the usual hold speed.
+                target = high if direction > 0 else low
+                self.set_servo(servo, target, duration=(high - low) / CLAW_SPEED)
+                return
             new_pulse = max(low, min(high, pulse + direction * CLAW_SPEED * period))
             if new_pulse != pulse:
                 self.set_servo(servo, new_pulse, duration=period)

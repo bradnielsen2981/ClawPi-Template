@@ -114,7 +114,7 @@ CAMERA_ANGLE_LIMIT = 60
 CAMERA_TILT_DOWN_LIMIT = -33   # the camera may not tilt down further than this
 CLAW_LIFT_DOWN = 1200
 CLAW_LIFT_UP = 1800
-CLAW_CLOSED = 1700
+CLAW_CLOSED = 1530   # was 1700, which left the claw ~15 degrees short of shut
 CLAW_OPEN = 2200
 
 # LCD face animations (lcd_display_pkg/config/emotions.yaml).
