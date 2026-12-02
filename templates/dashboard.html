@@ -18,15 +18,15 @@
 <div class="page-header flex-wrap" id="banner">
     <span class="page-icon"><i class="fa-solid fa-gauge-high"></i></span>
     <div>
-        <h1>Mission Dashboard</h1>
+        <h1>Dashboard</h1>
         <p>Load the robot to see its camera and controls</p>
     </div>
     <div class="ms-auto d-flex align-items-center gap-2">
         <div id="loader" class="loader"></div>
-        <button id="load_robot_button" type="button" title="Start the robot" aria-label="Load the robot" class="btn btn-success rounded-pill px-4" {% if robot_loaded %}style="display:none"{% endif %}>
+        <button id="load_robot_button" type="button" title="Start the robot" aria-label="Load the robot" class="btn btn-success" {% if robot_loaded %}style="display:none"{% endif %}>
             <i class="fa-solid fa-play"></i> Load Robot
         </button>
-        <button id="shutdown_robot_button" type="button" title="Stop the robot and turn off its camera" aria-label="Shut down the robot" class="btn btn-outline-danger rounded-pill px-4" {% if not robot_loaded %}style="display:none"{% endif %}>
+        <button id="shutdown_robot_button" type="button" title="Stop the robot and turn off its camera" aria-label="Shut down the robot" class="btn btn-outline-danger" {% if not robot_loaded %}style="display:none"{% endif %}>
             <i class="fa-solid fa-power-off"></i> Shutdown Robot
         </button>
     </div>
@@ -48,7 +48,7 @@
         <div class="card">
             <div class="card-header d-flex align-items-center">
                 <h2 class="card-title"><i class="fa-solid fa-video"></i> Camera</h2>
-                <span id="camera_fps" class="badge rounded-pill text-bg-secondary ms-auto">offline</span>
+                <span id="camera_fps" class="badge text-bg-secondary ms-auto">offline</span>
             </div>
             <div class="card-body">
                 <div id="videofeed" class="video-frame"> </div>
@@ -179,7 +179,7 @@
                                 </button>
                                 <div class="dropdown-menu">
                                     <h6 class="dropdown-header">Poses</h6>
-                                    <label class="dropdown-item fw-semibold"><input class="form-check-input pose-all" type="checkbox" checked> All poses</label>
+                                    <label class="dropdown-item fw-medium"><input class="form-check-input pose-all" type="checkbox" checked> All poses</label>
                                     <div class="dropdown-divider"></div>
                                     {% for value, label in gestures %}
                                     <label class="dropdown-item"><input class="form-check-input" type="checkbox" value="{{ value }}" checked> {{ label }}</label>
@@ -197,7 +197,7 @@
                                 <i class="fa-solid fa-layer-group"></i> Depth Camera
                             </button>
 
-                            <button id="stop_detection_button" type="button" class="btn btn-outline-danger ms-sm-auto" title="Stop all detection" aria-label="Stop all detection">
+                            <button id="stop_detection_button" type="button" class="btn btn-outline-danger" title="Stop all detection" aria-label="Stop all detection">
                                 <i class="fa-solid fa-ban"></i> Stop all
                             </button>
                         </div>
@@ -226,105 +226,122 @@
             <div id="voice_card" class="card">
                 <div class="card-header d-flex align-items-center gap-2">
                     <h2 class="card-title"><i class="fa-solid fa-microphone"></i> Voice Agent</h2>
-                    <span id="voice_status" class="badge rounded-pill text-bg-secondary ms-auto">off</span>
-                    <button id="voice_toggle_button" type="button" class="btn btn-sm btn-outline-success" title="Start listening for voice commands" aria-label="Start listening">
+                    <span id="voice_status" class="badge text-bg-secondary ms-auto">off</span>
+                    <button id="voice_toggle_button" type="button" class="btn btn-outline-success" title="Start listening for voice commands" aria-label="Start listening">
                         <i class="fa-solid fa-microphone" aria-hidden="true"></i> Listen
                     </button>
                 </div>
-                <div class="card-body">
-                    <div class="d-flex align-items-center gap-2 mb-2 small text-body-secondary">
+                {# Spacing: every block and field is 0.75rem apart (voice-stack), each label 0.25rem above its control #}
+                <div class="card-body voice-stack">
+                    <div class="d-flex align-items-center gap-2 small text-body-secondary">
                         <span>Mic</span>
                         <div class="progress flex-grow-1 voice-level" role="progressbar" aria-label="Microphone loudness" aria-valuemin="0" aria-valuemax="100">
                             <div id="voice_level" class="progress-bar" style="width: 0%"></div>
                         </div>
-                        <button id="mic_monitor_button" type="button" class="btn btn-sm btn-outline-secondary py-0" title="Hear the robot's microphone in this browser" aria-label="Hear the robot's microphone" aria-pressed="false">
+                        <button id="mic_monitor_button" type="button" class="btn btn-sm btn-outline-secondary" title="Hear the robot's microphone in this browser" aria-label="Hear the robot's microphone" aria-pressed="false">
                             <i class="fa-solid fa-headphones" aria-hidden="true"></i> Hear mic
                         </button>
                     </div>
+
                     <div id="voice_transcript" class="voice-transcript" aria-live="polite">
                         <p class="text-body-secondary mb-0">Press Listen and give a command, or say "Hello Hiwonder" at any time to start listening.</p>
                     </div>
+
                     <!-- Type a command instead of saying it: it goes to the same language model as speech -->
-                    <form id="type_command_form" class="mt-2" autocomplete="off">
-                        <div class="input-group input-group-sm">
+                    <form id="type_command_form" class="voice-stack" autocomplete="off">
+                        <div class="input-group">
                             <input id="type_command_input" type="text" class="form-control" maxlength="500"
                                    placeholder="Type a command, e.g. what can you see?" aria-label="Type a command">
                             <button id="type_command_button" type="submit" class="btn btn-primary" title="Send to the robot's language model">
                                 <i class="fa-solid fa-paper-plane" aria-hidden="true"></i> Send
                             </button>
                         </div>
-                        <div class="form-check form-check-inline small mt-1">
+                        <div class="form-check small mb-0">
                             <input id="type_command_speak" class="form-check-input" type="checkbox" checked>
                             <label class="form-check-label" for="type_command_speak">Say the reply out loud</label>
                         </div>
                     </form>
-                    <p id="voice_backends" class="small text-body-secondary mt-2 mb-0"></p>
+                    <p id="voice_backends" class="voice-note"></p>
 
                     <!-- Brain: the language model that understands what is said, its API key, and the speech engines -->
-                    <details id="brain_settings" class="picture-settings mt-3">
-                    <summary>Brain</summary>
-                    <form id="llm_form" class="mt-2" autocomplete="off">
-                        <label for="llm_provider" class="form-label small mb-1">Language model</label>
-                        <select id="llm_provider" class="form-select form-select-sm mb-2"></select>
-                        <div id="llm_model_row">
-                            <label for="llm_model" class="form-label small mb-1">Model</label>
-                            <input id="llm_model" type="text" class="form-control form-control-sm mb-2" list="llm_model_list" spellcheck="false">
-                            <datalist id="llm_model_list"></datalist>
-                        </div>
-                        <div id="llm_key_row">
-                            <label for="llm_api_key" class="form-label small mb-1 d-flex">API key
-                                <a id="llm_key_link" class="ms-auto small" href="#" target="_blank" rel="noopener">get a key</a>
-                            </label>
-                            <div class="input-group input-group-sm mb-2">
-                                <input id="llm_api_key" type="password" class="form-control" autocomplete="new-password" spellcheck="false" aria-label="API key">
-                                <button id="llm_clear_key" type="button" class="btn btn-outline-secondary" title="Remove the saved key">
-                                    <i class="fa-solid fa-trash-can" aria-hidden="true"></i>
-                                </button>
+                    <details id="brain_settings" class="picture-settings voice-details">
+                        <summary>Brain</summary>
+                        <div class="voice-stack">
+                            <form id="llm_form" class="voice-stack" autocomplete="off">
+                                <div>
+                                    <label for="llm_provider" class="form-label small mb-1">Language model</label>
+                                    <select id="llm_provider" class="form-select form-select-sm"></select>
+                                </div>
+                                <div id="llm_model_row">
+                                    <label for="llm_model" class="form-label small mb-1">Model</label>
+                                    <input id="llm_model" type="text" class="form-control form-control-sm" list="llm_model_list" spellcheck="false">
+                                    <datalist id="llm_model_list"></datalist>
+                                </div>
+                                <div id="llm_key_row">
+                                    <label for="llm_api_key" class="form-label small mb-1 d-flex">API key
+                                        <a id="llm_key_link" class="ms-auto small" href="#" target="_blank" rel="noopener">get a key</a>
+                                    </label>
+                                    <div class="input-group input-group-sm">
+                                        <input id="llm_api_key" type="password" class="form-control" autocomplete="new-password" spellcheck="false" aria-label="API key">
+                                        <button id="llm_clear_key" type="button" class="btn btn-outline-secondary" title="Remove the saved key">
+                                            <i class="fa-solid fa-trash-can" aria-hidden="true"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="d-flex gap-2">
+                                    <button id="llm_save" type="submit" class="btn btn-sm btn-primary">
+                                        <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save
+                                    </button>
+                                    <button id="llm_test" type="button" class="btn btn-sm btn-outline-primary">
+                                        <i class="fa-solid fa-vial" aria-hidden="true"></i> Test
+                                    </button>
+                                </div>
+                            </form>
+                            <p id="llm_note" class="voice-note" aria-live="polite"></p>
+                            <div>
+                                <label for="stt_engine" class="form-label small mb-1">Speech to text</label>
+                                <select id="stt_engine" class="form-select form-select-sm"></select>
+                            </div>
+                            <div>
+                                <label for="voice_engine" class="form-label small mb-1">Speak with</label>
+                                <select id="voice_engine" class="form-select form-select-sm"></select>
+                            </div>
+                            <div class="form-check form-switch mb-0">
+                                <input id="stop_word_switch" class="form-check-input" type="checkbox" role="switch">
+                                <label class="form-check-label small" for="stop_word_switch">Hear "stop" without "Hello Hiwonder" (while the robot is busy)</label>
                             </div>
                         </div>
-                        <div class="d-flex gap-2 mb-2">
-                            <button id="llm_save" type="submit" class="btn btn-sm btn-primary">
-                                <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save
-                            </button>
-                            <button id="llm_test" type="button" class="btn btn-sm btn-outline-primary">
-                                <i class="fa-solid fa-vial" aria-hidden="true"></i> Test
-                            </button>
-                        </div>
-                    </form>
-                    <p id="llm_note" class="small text-body-secondary mb-3" aria-live="polite"></p>
-                    <label for="stt_engine" class="form-label small mb-1">Speech to text</label>
-                    <select id="stt_engine" class="form-select form-select-sm mb-2"></select>
-                    <label for="voice_engine" class="form-label small mb-1">Speak with</label>
-                    <select id="voice_engine" class="form-select form-select-sm mb-2"></select>
-                    <div class="form-check form-switch">
-                        <input id="stop_word_switch" class="form-check-input" type="checkbox" role="switch">
-                        <label class="form-check-label small" for="stop_word_switch">Hear "stop" without "Hello Hiwonder" (while the robot is busy)</label>
-                    </div>
                     </details>
 
                     <!-- Voice and volume: pick a Piper voice, try it out with a test phrase, and set the speaker volume -->
-                    <details id="voice_volume_settings" class="picture-settings mt-2">
-                    <summary>Voice and volume</summary>
-                    <label for="piper_voice_select" class="form-label small mt-2 mb-1">Piper voice</label>
-                    <select id="piper_voice_select" class="form-select form-select-sm mb-2" aria-label="Piper voice">
-                        <option value="">loading...</option>
-                    </select>
-                    <form id="test_phrase_form" class="input-group input-group-sm mb-3">
-                        <input id="test_phrase_input" type="text" class="form-control" maxlength="300"
-                               value="Hello, I am your robot. How do I sound?" aria-label="Test phrase">
-                        <button id="test_phrase_button" type="submit" class="btn btn-outline-primary" title="Say the test phrase with this voice">
-                            <i class="fa-solid fa-volume-high" aria-hidden="true"></i> Say
-                        </button>
-                    </form>
-                    <label for="volume_slider" class="form-label small mb-1 d-flex">
-                        <span>Speaker volume</span><span id="volume_value" class="ms-auto text-body-secondary">-</span>
-                    </label>
-                    <div class="d-flex align-items-center gap-2">
-                        <i class="fa-solid fa-volume-low text-body-secondary" aria-hidden="true"></i>
-                        <input id="volume_slider" type="range" class="form-range" min="0" max="100" step="5" value="50">
-                        <i class="fa-solid fa-volume-high text-body-secondary" aria-hidden="true"></i>
-                    </div>
-                    <p id="voice_settings_note" class="small text-body-secondary mt-2 mb-0"></p>
+                    <details id="voice_volume_settings" class="picture-settings voice-details">
+                        <summary>Voice and volume</summary>
+                        <div class="voice-stack">
+                            <div>
+                                <label for="piper_voice_select" class="form-label small mb-1">Piper voice</label>
+                                <select id="piper_voice_select" class="form-select form-select-sm" aria-label="Piper voice">
+                                    <option value="">loading...</option>
+                                </select>
+                            </div>
+                            <form id="test_phrase_form" class="input-group input-group-sm">
+                                <input id="test_phrase_input" type="text" class="form-control" maxlength="300"
+                                       value="Hello, I am your robot. How do I sound?" aria-label="Test phrase">
+                                <button id="test_phrase_button" type="submit" class="btn btn-outline-primary" title="Say the test phrase with this voice">
+                                    <i class="fa-solid fa-volume-high" aria-hidden="true"></i> Say
+                                </button>
+                            </form>
+                            <div>
+                                <label for="volume_slider" class="form-label small mb-1 d-flex">
+                                    <span>Speaker volume</span><span id="volume_value" class="ms-auto text-body-secondary">-</span>
+                                </label>
+                                <div class="d-flex align-items-center gap-2">
+                                    <i class="fa-solid fa-volume-low text-body-secondary" aria-hidden="true"></i>
+                                    <input id="volume_slider" type="range" class="form-range" min="0" max="100" step="5" value="50">
+                                    <i class="fa-solid fa-volume-high text-body-secondary" aria-hidden="true"></i>
+                                </div>
+                            </div>
+                            <p id="voice_settings_note" class="voice-note"></p>
+                        </div>
                     </details>
                 </div>
             </div>
@@ -392,8 +409,8 @@
         <div id="map_card" class="card">
             <div class="card-header d-flex align-items-center gap-2">
                 <h2 class="card-title"><i class="fa-solid fa-map-location-dot"></i> SLAM Map</h2>
-                <span id="map_status" class="badge rounded-pill text-bg-secondary ms-auto">off</span>
-                <button id="map_toggle_button" type="button" class="btn btn-sm btn-outline-success" title="Start building a map with the lidar" aria-label="Start mapping">
+                <span id="map_status" class="badge text-bg-secondary ms-auto">off</span>
+                <button id="map_toggle_button" type="button" class="btn btn-outline-success" title="Start building a map with the lidar" aria-label="Start mapping">
                     <i class="fa-solid fa-play" aria-hidden="true"></i> Start
                 </button>
             </div>

@@ -1,23 +1,14 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="light">
+<html lang="en" data-bs-theme="dark">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>ClawPi</title>
 
-    <!-- Apply the saved light/dark theme before the page draws (no flash of the wrong theme) -->
-    <script>
-      try {
-        var savedTheme = localStorage.getItem('theme');
-        var theme = savedTheme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-        document.documentElement.setAttribute('data-bs-theme', theme);
-      } catch (e) {}
-    </script>
-
     <!-- FONT -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600&display=swap">
     <!-- BOOTSTRAP 5.3.9 -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css"
           integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX" crossorigin="anonymous">
@@ -45,15 +36,14 @@
       ('/', 'Login', 'fa-right-to-bracket'),
       ('/registration', 'Registration', 'fa-user-plus'),
       ('/dashboard', 'Dashboard', 'fa-gauge-high'),
-      ('/missionhistory', 'Mission History', 'fa-clock-rotate-left'),
-      ('/maintenance', 'Maintenance', 'fa-screwdriver-wrench'),
+      ('/history', 'History', 'fa-clock-rotate-left'),
       ('/admin', 'Admin', 'fa-user-shield'),
   ] %}
   <nav class="navbar navbar-expand-lg app-navbar sticky-top" data-bs-theme="dark">
     <div class="container-xl">
       <a class="navbar-brand d-flex align-items-center gap-2" href="/">
         <span class="brand-icon"><i class="fa-solid fa-robot"></i></span>
-        <span class="fw-semibold">ClawPi</span>
+        <span class="fw-medium">ClawPi</span>
       </a>
       <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav"
               aria-controls="mainNav" aria-expanded="false" aria-label="Toggle navigation">
@@ -65,19 +55,16 @@
           <li class="nav-item">
             <a class="nav-link {% if request.path == href %}active{% endif %}" href="{{ href }}"
                {% if request.path == href %}aria-current="page"{% endif %}>
-              <i class="fa-solid {{ icon }} fa-fw"></i> {{ label }}
+              <i class="fa-solid {{ icon }} fa-fw" aria-hidden="true"></i> {{ label }}
             </a>
           </li>
           {% endfor %}
         </ul>
         <div class="d-flex align-items-center gap-2 mt-3 mt-lg-0">
-          <button id="theme_toggle" class="btn btn-icon" type="button" aria-label="Switch light or dark theme" title="Switch light or dark theme">
-            <i class="fa-solid fa-moon"></i>
-          </button>
-          <a class="btn btn-sm btn-outline-light rounded-pill px-3" href="/logout">
+          <a class="btn btn-sm btn-outline-light" href="/logout">
             <i class="fa-solid fa-arrow-right-from-bracket"></i> Log out
           </a>
-          <button id="exit_button" class="btn btn-sm btn-danger rounded-pill px-3" type="button" title="Stop the robot and close the web app" aria-label="Exit the web app">
+          <button id="exit_button" class="btn btn-sm btn-danger" type="button" title="Stop the robot and close the web app" aria-label="Exit the web app">
             <i class="fa-solid fa-power-off"></i> Exit
           </button>
         </div>
@@ -110,28 +97,10 @@
   <!-- FOOTER -->
   <footer class="app-footer py-3">
     <div class="container-xl d-flex justify-content-between small text-body-secondary">
-      <span><i class="fa-solid fa-recycle"></i> WALL-E Recycling Robot</span>
       <span>ClawPi</span>
     </div>
   </footer>
 
-  <script>
-    // Light / dark theme switch (remembered in this browser)
-    (function () {
-      var root = document.documentElement;
-      var icon = document.querySelector('#theme_toggle i');
-      function showIcon() {
-        icon.className = root.getAttribute('data-bs-theme') === 'dark' ? 'fa-solid fa-sun' : 'fa-solid fa-moon';
-      }
-      document.getElementById('theme_toggle').addEventListener('click', function () {
-        var theme = root.getAttribute('data-bs-theme') === 'dark' ? 'light' : 'dark';
-        root.setAttribute('data-bs-theme', theme);
-        try { localStorage.setItem('theme', theme); } catch (e) {}
-        showIcon();
-      });
-      showIcon();
-    })();
-  </script>
   <script src="/static/js/new_ajax_helper.js"></script> <!-- JSON HELPER -->
   <script src="/static/js/general.js"></script>
 

@@ -598,6 +598,17 @@ def exit_app():
 #---------------------------------------------------------------------------
 # main method called web server application
 if __name__ == '__main__':
-    # CRITICAL: use_reloader=False prevents Flask from spawning a second process 
-    # which crashes the robot's hardware GPIO and Camera connections.
-    app.run(host='0.0.0.0', port=5000, debug=True, use_reloader=False)
+    # Stopping the app with a signal (Ctrl+C, VS Code's stop button, or "Stop web server" on the LCD menu, which
+    # sends SIGTERM) still shuts the robot down safely: the signal ends app.run and the finally below runs.
+    def stop_on_sigterm(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, stop_on_sigterm)
+    try:
+        # CRITICAL: use_reloader=False prevents Flask from spawning a second process
+        # which crashes the robot's hardware GPIO and Camera connections.
+        app.run(host='0.0.0.0', port=5000, debug=True, use_reloader=False)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        with app.app_context(): # shutdown_robot() is a route, and its jsonify() needs the app context
+            shutdown_robot() # stops the motors and releases the camera, lidar and ROS connection (if loaded)

@@ -1,80 +1,87 @@
 /* Site-wide styles (linked in layout.html). Page-only styles go in that page's own css file. */
 
 /*---------------------------------------------------------------------------
-  THEME - colours and shapes used across the site. Bootstrap's own variables
-  are overridden here so its buttons, links and cards match.
+  THEME - a flat dark theme: solid colours, small corner rounding, no glass
+  (no blur, gradients or see-through panels). Bootstrap's own variables are
+  overridden here so its buttons, links and cards match.
 ---------------------------------------------------------------------------*/
-:root {
-    --app-accent: #10b880;          /* WALL-E green */
-    --app-accent-dark: #069163;
-    --app-nav-from: #0f172a;
-    --app-nav-to: #1e293b;
-    --app-radius: 0.9rem;
+:root, [data-bs-theme="dark"] {
+    --app-accent: #34d399;          /* green, for icons and text on the dark background */
+    --app-accent-solid: #0b7d56;    /* green for filled buttons: white text on it is easy to read */
+    --app-accent-solid-hover: #096847;
+    --app-radius: 0.375rem;         /* boxes: cards, alerts, panels */
+    --app-radius-sm: 0.25rem;       /* buttons, inputs, badges */
 
-    --bs-font-sans-serif: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --app-bg: #0d1117;
+    --app-nav-bg: #161b22;
+    --app-card-bg: #161b22;
+    --app-card-border: #30363d;
+    --app-shadow: none;
+
+    --bs-font-sans-serif: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     --bs-body-font-size: 1rem;
-    --bs-border-radius: 0.6rem;
+    --bs-body-font-weight: 400;
+    --bs-body-bg: var(--app-bg);
+    --bs-body-bg-rgb: 13, 17, 23;
+    --bs-body-color: #e6edf3;
+    --bs-body-color-rgb: 230, 237, 243;
+    --bs-emphasis-color: #ffffff;
+    --bs-secondary-color: #a3aebb;           /* solid, not see-through, so small grey text stays readable */
+    --bs-secondary-color-rgb: 163, 174, 187;
+    --bs-secondary-bg: #21262d;
+    --bs-tertiary-bg: #1c2129;
+    --bs-tertiary-color: #8b96a3;
+    --bs-border-color: #3d444d;
+    --bs-border-radius: var(--app-radius-sm);
+    --bs-border-radius-sm: var(--app-radius-sm);
     --bs-border-radius-lg: var(--app-radius);
-    --bs-link-color-rgb: 6, 145, 99;
-    --bs-link-hover-color-rgb: 4, 110, 75;
-}
-[data-bs-theme="light"] {
-    --bs-body-bg: #f4f6fb;
-    --app-card-bg: #ffffff;
-    --app-card-border: rgba(15, 23, 42, 0.08);
-    --app-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.06);
-}
-[data-bs-theme="dark"] {
-    --bs-body-bg: #0b1120;
-    --app-card-bg: #111a2e;
-    --app-card-border: rgba(255, 255, 255, 0.08);
-    --app-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-    --bs-link-color-rgb: 52, 211, 153;
-    --bs-link-hover-color-rgb: 110, 231, 183;
+    --bs-border-radius-xl: var(--app-radius);
+    --bs-border-radius-xxl: var(--app-radius);
+    --bs-border-radius-pill: var(--app-radius-sm); /* no pill shapes anywhere */
+    --bs-link-color: #4ade9f;
+    --bs-link-color-rgb: 74, 222, 159;
+    --bs-link-hover-color: #86efc0;
+    --bs-link-hover-color-rgb: 134, 239, 192;
+    --bs-box-shadow: none;
+    --bs-box-shadow-sm: none;
+    --bs-box-shadow-lg: none;
 }
 
-body { -webkit-font-smoothing: antialiased; }
-h1, h2, h3, h4, h5 { font-weight: 700; letter-spacing: -0.02em; }
+/* Crisp, light text: IBM Plex Sans with thin weights (400 for text, 500-600 for headings) */
+body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility; }
+h1, h2, h3, h4, h5 { font-weight: 600; letter-spacing: -0.01em; color: var(--bs-emphasis-color); }
 
 /*---------------------------------------------------------------------------
-  NAVIGATION
+  NAVIGATION - hovering a link only changes its text colour
 ---------------------------------------------------------------------------*/
 .app-navbar {
-    background: linear-gradient(90deg, var(--app-nav-from), var(--app-nav-to));
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-    box-shadow: 0 4px 20px rgba(15, 23, 42, 0.25);
+    background: var(--app-nav-bg);
+    border-bottom: 1px solid var(--app-card-border);
 }
+.app-navbar .navbar-brand { color: #fff; }
 .app-navbar .brand-icon {
     display: inline-grid;
     place-items: center;
     width: 2.1rem;
     height: 2.1rem;
-    border-radius: 0.6rem;
-    background: linear-gradient(135deg, var(--app-accent), #0ea5e9);
+    border-radius: var(--app-radius);
+    background: var(--app-accent-solid);
     color: #fff;
     font-size: 1rem;
 }
 .app-navbar .nav-link {
-    border-radius: 0.5rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
     padding: 0.45rem 0.8rem !important;
-    color: rgba(255, 255, 255, 0.7);
-    font-weight: 500;
-    transition: background-color 0.15s, color 0.15s;
+    color: #c9d1d9;
+    font-weight: 400;
+    background: none;
+    transition: color 0.15s;
 }
-.app-navbar .nav-link:hover { color: #fff; background: rgba(255, 255, 255, 0.06); }
-.app-navbar .nav-link.active { color: #fff; background: rgba(16, 184, 128, 0.18); }
+.app-navbar .nav-link:hover, .app-navbar .nav-link:focus-visible { color: var(--app-accent); background: none; }
+.app-navbar .nav-link.active { color: #fff; background: none; font-weight: 500; }
 .app-navbar .nav-link.active i { color: var(--app-accent); }
-.app-navbar .nav-link i { opacity: 0.85; margin-right: 0.25rem; }
-
-.btn-icon {
-    width: 2.1rem;
-    height: 2.1rem;
-    padding: 0;
-    border-radius: 50%;
-    color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-}
-.btn-icon:hover { color: #fff; background: rgba(255, 255, 255, 0.1); }
 
 /*---------------------------------------------------------------------------
   PAGE PARTS
@@ -90,19 +97,19 @@ h1, h2, h3, h4, h5 { font-weight: 700; letter-spacing: -0.02em; }
     flex-shrink: 0;
     width: 3rem;
     height: 3rem;
-    border-radius: 0.85rem;
+    border-radius: var(--app-radius);
     font-size: 1.25rem;
-    color: var(--app-accent-dark);
-    background: rgba(16, 184, 128, 0.14);
+    color: var(--app-accent);
+    background: #13302a;
+    border: 1px solid #1f4d3f;
 }
-[data-bs-theme="dark"] .page-icon { color: #34d399; }
-.page-icon-lg { width: 4rem; height: 4rem; font-size: 1.75rem; border-radius: 1.1rem; }
+.page-icon-lg { width: 4rem; height: 4rem; font-size: 1.75rem; }
 
 .card {
     background: var(--app-card-bg);
     border: 1px solid var(--app-card-border);
     border-radius: var(--app-radius);
-    box-shadow: var(--app-shadow);
+    box-shadow: none;
 }
 .card-header, .card-footer {
     background: transparent;
@@ -110,21 +117,34 @@ h1, h2, h3, h4, h5 { font-weight: 700; letter-spacing: -0.02em; }
     padding: 1rem 1.25rem;
 }
 .card-header:first-child { border-radius: var(--app-radius) var(--app-radius) 0 0; }
-.card-title { font-size: 1.05rem; font-weight: 600; margin: 0; letter-spacing: 0; }
+.card-title { font-size: 1.05rem; font-weight: 500; margin: 0; letter-spacing: 0; }
 .card-title i { color: var(--app-accent); margin-right: 0.4rem; }
 
 /* Shown in a card that has nothing in it yet */
 .empty-state { text-align: center; padding: 3rem 1rem; color: var(--bs-secondary-color); }
-.empty-state i { font-size: 2.25rem; opacity: 0.35; margin-bottom: 0.75rem; }
+.empty-state i { font-size: 2.25rem; color: var(--bs-tertiary-color); margin-bottom: 0.75rem; }
 .empty-state p { margin: 0; }
 
+.form-control, .form-select { background-color: #0d1117; border-color: var(--bs-border-color); color: var(--bs-body-color); }
+.form-control::placeholder { color: #7d8590; }
 .form-control:focus, .form-select:focus {
+    background-color: #0d1117;
+    color: var(--bs-body-color);
     border-color: var(--app-accent);
-    box-shadow: 0 0 0 0.2rem rgba(16, 184, 128, 0.2);
+    box-shadow: 0 0 0 0.2rem rgba(52, 211, 153, 0.25);
 }
-.input-group-text { color: var(--bs-secondary-color); }
+.input-group-text { color: var(--bs-secondary-color); background: var(--bs-secondary-bg); border-color: var(--bs-border-color); }
 
-.alert { border: 0; border-radius: var(--app-radius); box-shadow: var(--app-shadow); }
+.alert { border-radius: var(--app-radius); box-shadow: none; }
+.badge { border-radius: var(--app-radius-sm); font-weight: 500; }
+.dropdown-menu { --bs-dropdown-bg: var(--bs-secondary-bg); --bs-dropdown-border-color: var(--bs-border-color);
+                 --bs-dropdown-link-color: #c9d1d9; --bs-dropdown-link-hover-color: #fff; --bs-dropdown-link-hover-bg: transparent;
+                 --bs-dropdown-link-active-color: #fff; --bs-dropdown-link-active-bg: transparent;
+                 border-radius: var(--app-radius); box-shadow: none; }
+/* Dropdown options: hovering only turns the text (and any grey hint under it) white, like the nav bar */
+.dropdown-item { transition: color 0.15s; }
+.dropdown-item:hover, .dropdown-item:focus-visible { color: #fff; background: transparent; }
+.dropdown-item:hover .text-body-secondary, .dropdown-item:focus-visible .text-body-secondary { color: #fff !important; }
 
 .app-footer { border-top: 1px solid var(--app-card-border); }
 
@@ -132,40 +152,75 @@ h1, h2, h3, h4, h5 { font-weight: 700; letter-spacing: -0.02em; }
 input[type="email"]:not(.form-control), input[type="password"]:not(.form-control), input[type="text"]:not(.form-control),
 input[type="number"]:not(.form-control), select:not(.form-select), textarea:not(.form-control) {
     border: 1px solid var(--bs-border-color);
-    border-radius: 0.6rem;
+    border-radius: var(--app-radius-sm);
     padding: 0.5rem 0.75rem;
-    background: var(--bs-body-bg);
+    background: #0d1117;
     color: var(--bs-body-color);
 }
 input:not(.form-control):focus, select:not(.form-select):focus, textarea:not(.form-control):focus {
     outline: none;
     border-color: var(--app-accent);
-    box-shadow: 0 0 0 0.2rem rgba(16, 184, 128, 0.2);
+    box-shadow: 0 0 0 0.2rem rgba(52, 211, 153, 0.25);
 }
 input[type="submit"], .button {
     border: 0;
-    border-radius: 999px;
+    border-radius: var(--app-radius-sm);
     padding: 0.5rem 1.4rem;
-    font-weight: 600;
+    font-weight: 500;
     color: #fff;
-    background: var(--app-accent);
+    background: var(--app-accent-solid);
 }
-input[type="submit"]:hover, .button:hover { background: var(--app-accent-dark); }
+input[type="submit"]:hover, .button:hover { background: var(--app-accent-solid-hover); }
 
 /*---------------------------------------------------------------------------
-  BUTTONS
+  BUTTONS - slightly rounded, and the same gap between an icon and its text
+  in every button (the gap also works for buttons rebuilt by JavaScript).
 ---------------------------------------------------------------------------*/
-.btn { font-weight: 500; display: inline-flex; align-items: center; justify-content: center; } /* icons centred in every button */
-.btn i:last-child:not(:first-child) { margin-left: 0.4rem; } /* icon after the text */
-.btn i:first-child:not(:last-child) { margin-right: 0.4rem; } /* icon before the text */
-.btn-success { --bs-btn-bg: var(--app-accent); --bs-btn-border-color: var(--app-accent);
-               --bs-btn-hover-bg: var(--app-accent-dark); --bs-btn-hover-border-color: var(--app-accent-dark); }
+.btn {
+    --bs-btn-border-radius: var(--app-radius-sm);
+    --bs-btn-padding-x: 0.9rem;
+    --bs-btn-padding-y: 0.45rem;
+    --bs-btn-box-shadow: none;
+    font-weight: 400;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    border-radius: var(--app-radius-sm);
+}
+.btn-sm { --bs-btn-padding-x: 0.65rem; --bs-btn-padding-y: 0.3rem; gap: 0.35rem; }
+.btn-lg { --bs-btn-padding-x: 1.2rem; --bs-btn-padding-y: 0.6rem; gap: 0.55rem; }
+.btn > i { line-height: 1; }
+
+/* Colours that read well on the dark background (Bootstrap's defaults are too dim there) */
+.btn-success { --bs-btn-color: #fff; --bs-btn-bg: var(--app-accent-solid); --bs-btn-border-color: var(--app-accent-solid);
+               --bs-btn-hover-color: #fff; --bs-btn-hover-bg: var(--app-accent-solid-hover); --bs-btn-hover-border-color: var(--app-accent-solid-hover);
+               --bs-btn-active-bg: var(--app-accent-solid-hover); --bs-btn-active-border-color: var(--app-accent-solid-hover);
+               --bs-btn-disabled-bg: var(--app-accent-solid); --bs-btn-disabled-border-color: var(--app-accent-solid); }
+.btn-primary { --bs-btn-bg: #1f6feb; --bs-btn-border-color: #1f6feb; --bs-btn-hover-bg: #1a5fcc; --bs-btn-hover-border-color: #1a5fcc;
+               --bs-btn-active-bg: #1a5fcc; --bs-btn-active-border-color: #1a5fcc; }
+.btn-danger  { --bs-btn-bg: #c93838; --bs-btn-border-color: #c93838; --bs-btn-hover-bg: #ad2e2e; --bs-btn-hover-border-color: #ad2e2e;
+               --bs-btn-active-bg: #ad2e2e; --bs-btn-active-border-color: #ad2e2e; }
+
+.btn-outline-secondary { --bs-btn-color: #d0d7de; --bs-btn-border-color: #484f58; --bs-btn-hover-color: #fff;
+                         --bs-btn-hover-bg: #30363d; --bs-btn-hover-border-color: #6e7681;
+                         --bs-btn-active-color: #fff; --bs-btn-active-bg: #3d444d; --bs-btn-active-border-color: #6e7681;
+                         --bs-btn-disabled-color: #7d8590; --bs-btn-disabled-border-color: #30363d; }
+.btn-outline-primary   { --bs-btn-color: #79b8ff; --bs-btn-border-color: #3b7bd6; --bs-btn-hover-color: #fff;
+                         --bs-btn-hover-bg: #1f6feb; --bs-btn-hover-border-color: #1f6feb;
+                         --bs-btn-active-color: #fff; --bs-btn-active-bg: #1a5fcc; --bs-btn-active-border-color: #1a5fcc; }
+.btn-outline-success   { --bs-btn-color: #4ade9f; --bs-btn-border-color: #1f8f63; --bs-btn-hover-color: #fff;
+                         --bs-btn-hover-bg: var(--app-accent-solid); --bs-btn-hover-border-color: var(--app-accent-solid);
+                         --bs-btn-active-color: #fff; --bs-btn-active-bg: var(--app-accent-solid-hover); --bs-btn-active-border-color: var(--app-accent-solid-hover); }
+.btn-outline-danger    { --bs-btn-color: #ff8a80; --bs-btn-border-color: #b83a3a; --bs-btn-hover-color: #fff;
+                         --bs-btn-hover-bg: #c93838; --bs-btn-hover-border-color: #c93838;
+                         --bs-btn-active-color: #fff; --bs-btn-active-bg: #ad2e2e; --bs-btn-active-border-color: #ad2e2e; }
+.btn-outline-light     { --bs-btn-color: #e6edf3; --bs-btn-border-color: #6e7681; --bs-btn-hover-color: #0d1117;
+                         --bs-btn-hover-bg: #e6edf3; --bs-btn-hover-border-color: #e6edf3; }
 
 /*---------------------------------------------------------------------------
   DASHBOARD
 ---------------------------------------------------------------------------*/
-#dashboard .btn { border-radius: 999px; padding-left: 1.1rem; padding-right: 1.1rem; }
-
 input#colour_input { width: 300px; }
 
 /* The camera picture. A placeholder shows until dashboard.js puts the <img class="videofeed"> inside. */
@@ -174,9 +229,10 @@ input#colour_input { width: 300px; }
     aspect-ratio: 4 / 3;
     max-width: 640px;
     margin: 0 auto;
-    border-radius: 0.75rem;
+    border-radius: var(--app-radius);
+    border: 1px solid var(--app-card-border);
     overflow: hidden;
-    background: #0b1120;
+    background: #010409;
 }
 .video-frame::before {
     content: "Camera off";
@@ -185,7 +241,7 @@ input#colour_input { width: 300px; }
     inset: 0;
     display: grid;
     place-items: center;
-    color: rgba(255, 255, 255, 0.35);
+    color: #7d8590;
 }
 .videofeed { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
 

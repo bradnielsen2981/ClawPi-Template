@@ -238,7 +238,7 @@ function set_busy(group, busy)
     toggle.disabled = busy;
     var spinner = toggle.querySelector('.spinner-border');
     if (busy && !spinner) {
-        toggle.insertAdjacentHTML('beforeend', '<span class="spinner-border spinner-border-sm ms-2" aria-hidden="true"></span>');
+        toggle.insertAdjacentHTML('beforeend', '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span>');
     } else if (!busy && spinner) {
         spinner.remove();
     }
@@ -484,9 +484,9 @@ function show_map_status(state)
         failed:   ['failed',     'text-bg-danger',    'fa-play', 'Start', 'btn-outline-success', 'Start mapping']
     }[state];
     map_status.textContent = looks[0];
-    map_status.className = 'badge rounded-pill ms-auto ' + looks[1];
+    map_status.className = 'badge ms-auto ' + looks[1];
     map_toggle_button.innerHTML = '<i class="fa-solid ' + looks[2] + '" aria-hidden="true"></i> ' + looks[3];
-    map_toggle_button.className = 'btn btn-sm ' + looks[4];
+    map_toggle_button.className = 'btn ' + looks[4];
     map_toggle_button.setAttribute('aria-label', looks[5]);
     map_toggle_button.title = looks[5];
     map_toggle_button.disabled = (state == 'starting' || state == 'stopping');
@@ -525,12 +525,12 @@ function show_voice_status(listening, state)
 {
     voice_listening = listening;
     voice_status.textContent = state;
-    voice_status.className = 'badge rounded-pill ms-auto ' + (!listening ? 'text-bg-secondary' :
+    voice_status.className = 'badge ms-auto ' + (!listening ? 'text-bg-secondary' :
         (state == 'listening' || state == 'understanding' || state == 'thinking') ? 'text-bg-success' : 'text-bg-info');
     var label = listening ? 'Stop listening' : 'Start listening';
     voice_toggle_button.innerHTML = '<i class="fa-solid ' + (listening ? 'fa-microphone-slash' : 'fa-microphone') +
                                     '" aria-hidden="true"></i> ' + (listening ? 'Stop' : 'Listen');
-    voice_toggle_button.className = 'btn btn-sm ' + (listening ? 'btn-outline-danger' : 'btn-outline-success');
+    voice_toggle_button.className = 'btn ' + (listening ? 'btn-outline-danger' : 'btn-outline-success');
     voice_toggle_button.setAttribute('aria-label', label);
     voice_toggle_button.title = label;
 }
@@ -665,7 +665,7 @@ function stop_mic_monitor()
 }
 function show_mic_monitor(on)
 {
-    mic_monitor_button.className = 'btn btn-sm py-0 ' + (on ? 'btn-primary' : 'btn-outline-secondary');
+    mic_monitor_button.className = 'btn btn-sm ' + (on ? 'btn-primary' : 'btn-outline-secondary');
     mic_monitor_button.setAttribute('aria-pressed', on ? 'true' : 'false');
 }
 mic_monitor_button.onclick = function () { if (mic_monitor) { stop_mic_monitor(); } else { start_mic_monitor(); } };

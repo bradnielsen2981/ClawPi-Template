@@ -10,50 +10,50 @@
     display: block;
     margin-bottom: 0.6rem;
     font-size: 0.75rem;
-    font-weight: 600;
-    letter-spacing: 0.06em;
+    font-weight: 500;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--bs-secondary-color);
 }
 .control-group { display: flex; align-items: center; gap: 0.5rem; }
-.control-label { font-size: 0.9rem; font-weight: 500; }
+.control-label { font-size: 0.9rem; font-weight: 400; }
 
 /* Square-ish icon buttons inside the tilt/pan groups */
 .control-group .btn-group .btn { width: 2.75rem; padding-left: 0; padding-right: 0; }
 #dashboard .control-group .btn-group .btn { border-radius: 0; }
-#dashboard .control-group .btn-group .btn:first-child { border-radius: 999px 0 0 999px; }
-#dashboard .control-group .btn-group .btn:last-child { border-radius: 0 999px 999px 0; }
+#dashboard .control-group .btn-group .btn:first-child { border-radius: var(--app-radius-sm) 0 0 var(--app-radius-sm); }
+#dashboard .control-group .btn-group .btn:last-child { border-radius: 0 var(--app-radius-sm) var(--app-radius-sm) 0; }
 
-/* Detection split buttons: rounded as one pill */
+/* Detection split buttons: rounded as one button */
 #dashboard .detect-group .btn { border-radius: 0; }
-#dashboard .detect-group .detect-toggle { border-radius: 999px 0 0 999px; padding-right: 0.8rem; }
-#dashboard .detect-group .dropdown-toggle-split { border-radius: 0 999px 999px 0; padding-left: 0.6rem; padding-right: 0.8rem; }
+#dashboard .detect-group .detect-toggle { border-radius: var(--app-radius-sm) 0 0 var(--app-radius-sm); }
+#dashboard .detect-group .dropdown-toggle-split { border-radius: 0 var(--app-radius-sm) var(--app-radius-sm) 0; padding-left: 0.6rem; padding-right: 0.6rem; }
 
 /* Dropdown menus of checkboxes */
 .detect-group .dropdown-menu {
     min-width: 15rem;
     padding: 0.4rem;
     border: 1px solid var(--app-card-border);
-    border-radius: 0.75rem;
-    box-shadow: var(--app-shadow);
+    border-radius: var(--app-radius);
+    box-shadow: none;
 }
 .detect-group .dropdown-item {
     display: flex;
     align-items: flex-start;
     gap: 0.55rem;
-    border-radius: 0.5rem;
+    border-radius: var(--app-radius-sm);
     cursor: pointer;
     white-space: normal;
 }
 .detect-group .dropdown-item .form-check-input { margin-top: 0.2rem; flex-shrink: 0; }
-.detect-group .dropdown-item:active { background: var(--bs-tertiary-bg); color: inherit; }
+.detect-group .dropdown-item:active { background: transparent; color: #fff; }
 .swatch {
     display: inline-block;
     width: 0.9rem;
     height: 0.9rem;
     margin-top: 0.2rem;
     border-radius: 50%;
-    border: 1px solid rgba(0, 0, 0, 0.2);
+    border: 1px solid rgba(255, 255, 255, 0.35);
     flex-shrink: 0;
 }
 
@@ -66,19 +66,19 @@
     padding: 0.6rem 0;
 }
 .data-row + .data-row { border-top: 1px solid var(--app-card-border); }
-.data-label { width: 6.5rem; font-weight: 600; flex-shrink: 0; }
+.data-label { width: 6.5rem; font-weight: 500; flex-shrink: 0; }
 .data-label i { color: var(--app-accent); }
 .data-values { display: flex; flex-wrap: wrap; gap: 0.4rem; flex: 1; min-width: 0; }
 .data-chip {
     display: inline-block;
     padding: 0.15rem 0.6rem;
-    border-radius: 999px;
+    border-radius: var(--app-radius-sm);
     font-size: 0.85rem;
     background: var(--bs-tertiary-bg);
     border: 1px solid var(--app-card-border);
 }
-.data-chip.chip-found { background: rgba(16, 184, 128, 0.14); border-color: rgba(16, 184, 128, 0.35); }
-.data-chip.chip-gesture { background: rgba(250, 176, 5, 0.18); border-color: rgba(250, 176, 5, 0.45); }
+.data-chip.chip-found { background: #12352b; border-color: #1f6b52; color: #c6f6e1; }
+.data-chip.chip-gesture { background: #3a2e0c; border-color: #8a6a12; color: #fde9a8; }
 
 .raw-data summary { cursor: pointer; font-size: 0.85rem; color: var(--bs-secondary-color); }
 .raw-data pre {
@@ -87,13 +87,23 @@
     padding: 0.75rem;
     overflow: auto;
     font-size: 0.75rem;
-    border-radius: 0.5rem;
+    border-radius: var(--app-radius-sm);
     background: var(--bs-tertiary-bg);
 }
 
 /* Camera card: exposure settings under the picture */
 .picture-settings summary { cursor: pointer; font-size: 0.9rem; color: var(--bs-secondary-color); }
 .picture-settings .form-range { margin-bottom: 0.4rem; }
+
+/* Voice agent card: one spacing scale. Blocks and fields are 0.75rem apart; labels sit 0.25rem above their control
+   (Bootstrap's mb-1). Notes with no text yet are hidden, so they don't leave an extra gap. */
+.voice-stack { display: flex; flex-direction: column; gap: 0.75rem; }
+.voice-stack > * { margin-top: 0; margin-bottom: 0; }
+.voice-note { font-size: 0.875rem; color: var(--bs-secondary-color); }
+.voice-note:empty { display: none; }
+.voice-details > summary { margin-bottom: 0; }
+.voice-details[open] > summary { margin-bottom: 0.75rem; }
+.voice-details .form-range { margin-bottom: 0; }
 
 /* Voice agent card: what has been heard, newest at the bottom */
 .voice-level { height: 0.4rem; }
@@ -102,7 +112,7 @@
     height: 6rem;
     overflow-y: auto;
     padding: 0.75rem;
-    border-radius: 0.5rem;
+    border-radius: var(--app-radius-sm);
     border: 1px solid var(--app-card-border);
     background: var(--bs-tertiary-bg);
     font-size: 0.9rem;
@@ -124,18 +134,18 @@
     aspect-ratio: 1;
     padding: 0;
     font-size: 1.5rem;
-    border-radius: 1rem;
+    border-radius: var(--app-radius);
 }
 .diag-left { --fa-rotate-angle: -45deg; }
 .diag-right { --fa-rotate-angle: 45deg; }
 
 /* Curves and claw: two buttons per row */
 .move-pairs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.5rem; }
-#dashboard .move-pairs .btn { padding-left: 0.5rem; padding-right: 0.5rem; }
+#dashboard .move-pairs .btn { --bs-btn-padding-x: 0.5rem; }
 
 /* Hold-down buttons: no text selection or long-press menu, and they light up while held */
 .hold-btn { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
-.hold-btn.holding { background: var(--app-accent); border-color: var(--app-accent); color: #fff; }
+.hold-btn.holding { background: var(--app-accent-solid); border-color: var(--app-accent-solid); color: #fff; }
 
 /* Sensors card */
 #sensors_card .data-label { width: 7.5rem; }
@@ -144,12 +154,12 @@
 .line-sensor {
     width: 1.6rem;
     height: 1.1rem;
-    border-radius: 0.3rem;
+    border-radius: var(--app-radius-sm);
     border: 1px solid var(--app-card-border);
     background: var(--bs-tertiary-bg);
 }
 .line-sensor.on { background: var(--app-accent); border-color: var(--app-accent); }
-.data-chip.chip-low { background: rgba(224, 49, 49, 0.16); border-color: rgba(224, 49, 49, 0.45); }
+.data-chip.chip-low { background: #3d1618; border-color: #8f2d31; color: #ffd0cc; }
 
 /* SLAM MAP CARD - a square frame (the map picture is scaled to fit), grey like unexplored map */
 .map-frame { aspect-ratio: 1 / 1; }
