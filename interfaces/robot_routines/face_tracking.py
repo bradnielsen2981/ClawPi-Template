@@ -21,6 +21,8 @@ def face_tracking(self, timelimit=30, recentre=True):
     """
     Moves the camera (pan and tilt) to keep the largest face in the middle of the picture.
     The robot's wheels don't move. If the face is lost, the camera stays where it is until one is seen again.
+    Face detection is turned on while it runs. Turning face detection off (e.g. the dashboard's Detect Face
+    button) stops the tracking.
 
     Args:
         timelimit (int/float): Seconds to track for before stopping. Defaults to 30.
@@ -31,7 +33,8 @@ def face_tracking(self, timelimit=30, recentre=True):
     """
     self.set_routine("face_tracking")
     data = {'routine': "face_tracking", 'starttime': time.time()}
-    detectors_before = self.CAMERA.get_detectors() # put back when finished, so other detectors aren't turned off
+    face_was_on = "detect_face" in self.CAMERA.get_detectors() # left on when finished if it was already on
+    face_turned_off = False # set if someone turns face detection off while tracking
 
     try:
         self.CAMERA.add_detector("detect_face")
@@ -45,6 +48,10 @@ def face_tracking(self, timelimit=30, recentre=True):
                     break # stopped, so end the routine
                 endtime += paused # the pause doesn't count toward the time limit
                 continue
+            if "detect_face" not in self.CAMERA.get_detectors(): # face detection was turned off: stop tracking
+                self.logger.info("Face detection turned off: face tracking stopped")
+                face_turned_off = True
+                break
 
             data.update(self.CAMERA.wait_for_detection()) # waits for the next camera frame
             face_data = data.get('detect_face', {})
@@ -67,15 +74,17 @@ def face_tracking(self, timelimit=30, recentre=True):
                 self.point_camera(self.camera_pan + pan_step, self.camera_tilt + tilt_step, duration=MOVE_TIME)
                 look_after = time.time() + MOVE_TIME + SETTLE_TIME
 
-        if recentre and self.routine == "face_tracking": # finished normally (not stopped)
+        if recentre and self.routine == "face_tracking" and not face_turned_off: # finished normally (not stopped)
             self.centre_camera_view()
 
     except Exception as e:
         self.emergency_shutdown(f"face_tracking crashed: {e}")
         raise
     finally:
-        # Always runs - finished, stopped or crashed
-        self.CAMERA.set_detectors(detectors_before)
+        # Always runs - finished, stopped or crashed. Face detection goes off again unless it was on before
+        # (other detectors are left as they are, including any turned on while tracking).
+        if not face_was_on or face_turned_off:
+            self.CAMERA.remove_detector("detect_face")
         self.stop_routine()
 
     data['endtime'] = time.time()

@@ -103,7 +103,12 @@ function show_face_tracking(on)
 face_tracking_button.onclick = async function () {
     end_hold();
     if (face_tracking_on) { show_face_tracking(false); await post('/stop', {}); }
-    else { show_face_tracking(true); await post('/start_face_tracking', {}); }
+    else {
+        // Tracking turns face detection on, so light up its button straight away (the poll keeps it in step)
+        show_face_tracking(true);
+        if (detect_groups.face) { set_button_state(detect_groups.face, true); }
+        await post('/start_face_tracking', {});
+    }
 };
 
 //---SENDING TO THE SERVER------------------------------------------------------------
@@ -272,7 +277,10 @@ document.querySelectorAll('.detect-group').forEach(function (group) {
 
     // The main button turns the detection on or off
     group.querySelector('.detect-toggle').addEventListener('click', function () {
-        send_detection(group, group.dataset.on !== '1');
+        var turning_on = group.dataset.on !== '1';
+        // Turning face detection off also stops face tracking (the routine sees it go off and ends)
+        if (!turning_on && group.dataset.detector === 'face' && face_tracking_on) { show_face_tracking(false); }
+        send_detection(group, turning_on);
     });
 
     // Changing the options while it is on updates the robot straight away
