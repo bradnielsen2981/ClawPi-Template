@@ -124,6 +124,7 @@ class RobotInterface(ClawPi):
         self._movement_owner = None # the thread that has taken over the wheels (see take_movement_control)
         self._movement_lock = threading.Lock()
         self._hold = (None, 0)  # (held dashboard action, time it must stop by)
+        self.override_count = 0 # goes up when a person takes over (see override_voice); the voice agent drops older work
         self._hold_lock = threading.Lock()
         self._hold_quit = threading.Event()
         self.camera_pan, self.camera_tilt = 0, 0
@@ -454,10 +455,28 @@ class RobotInterface(ClawPi):
             self.logger.info(f"Dashboard {action} pressed: stopping {self.task or self.routine}")
             self.stop_task()
         with self._hold_lock:
-            if self._hold[0] != action: # log the press, not every 0.5 s repeat
+            pressed = self._hold[0] != action # a new press, not a 0.5 s repeat
+            if pressed:
                 self.logger.info(f"Dashboard hold: {action}")
             self._hold = (action, time.time() + HOLD_TIMEOUT)
+        if pressed:
+            self.override_voice(stop_wheels=action in HOLD_DRIVES) # the dashboard wins over voice commands
         return True
+
+    def override_voice(self, stop_wheels=True):
+        """
+        A person has taken over (a dashboard button, or "stop"), so the voice agent drops any spoken command it is
+        still working on or has queued: it checks override_count before each step. stop_wheels also cuts short a
+        spoken move or turn that is running.
+        """
+        self.override_count += 1
+        if stop_wheels and not self.is_shutdown:
+            self.cancel_motion()
+
+    @property
+    def dashboard_driving(self):
+        """True while a dashboard drive button (forward, turn_left...) is held."""
+        return self._hold[0] in HOLD_DRIVES
 
     def release_hold(self, deadline=None):
         """Stops the held dashboard action. Wheels stop; the camera and claw stay where they are."""

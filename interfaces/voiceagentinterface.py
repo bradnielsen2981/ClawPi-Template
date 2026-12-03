@@ -523,6 +523,9 @@ class VoiceAgentInterface():
         self._wake_watching = False       # See start_wake_word_watch()
         self._wake_watch_thread = None
         self._brain_lock = threading.Lock()
+        self._brain_waiting = 0   # commands waiting for _brain_lock (logged in the timing lines)
+        self._llm_seconds = []    # how long each language model call took for the current command
+        self._asked_override = 0  # the robot's override_count when the current command was asked
         self._conversation = deque(maxlen=12)  # Recent chat turns, so follow-up questions make sense
 
         # Commands the agent can carry out: name -> {'function', 'description', 'parameters'}
@@ -1600,28 +1603,57 @@ class VoiceAgentInterface():
         Returns:
             str: The reply.
         """
+        quick = self._quick_command(text)
+        if quick == [('stop', {})]:
+            # "stop" never waits behind another command, and makes the agent drop anything still running or queued
+            if hasattr(self.robot, 'override_voice'):
+                self.robot.override_voice()
+            reply = str(self.run_command('stop'))
+            self.history.append({'time': datetime.now().strftime('%H:%M:%S'), 'heard': text, 'reply': reply,
+                                 'actions': [{'command': 'stop', 'arguments': {}, 'result': reply}]})
+            self.logger.info(f"reply: {reply}  (stop jumped the queue)")
+            if speak:
+                self.say(reply)
+            return reply
+
+        # Timing, logged as "timing:" lines in logs/voice.log, to see whether commands queue up behind the LLM
+        asked = time.monotonic()
+        since = self._override_count()  # a person taking over after this drops the command
+        self._brain_waiting += 1
         with self._brain_lock:
+            self._brain_waiting -= 1
+            self._asked_override = since
+            self._llm_seconds = []
+            waited = time.monotonic() - asked
             actions = []
             reply = None
-            quick = self._quick_command(text)
-            if quick:  # a simple command: do it straight away, without waiting for a language model
+            if self._overridden():  # the dashboard took over while this command was queued
+                quick = []
+                reply = "I've dropped that, because you took over."
+            elif quick:  # a simple command: do it straight away, without waiting for a language model
                 results = [str(self.run_command(name, **arguments)) for name, arguments in quick]
                 actions += [{'command': name, 'arguments': arguments, 'result': result}
                             for (name, arguments), result in zip(quick, results)]
                 reply = ' '.join(results)
                 self._conversation.extend([{'role': 'user', 'content': text}, {'role': 'assistant', 'content': reply}])
-            client, model = (None, None) if quick else self._chat_client()
+            client, model = (None, None) if quick or reply else self._chat_client()
             if client:
                 try:
                     reply = self._llm_reply(client, model, text, actions)
                 except Exception as e:
                     self.logger.warning(f"language model failed, using keyword commands: {e}")
             if reply is None:
-                reply = self._keyword_reply(text, actions)
+                reply = "I've stopped, because you took over." if self._overridden() else \
+                    self._keyword_reply(text, actions)
             self.last_reply = reply
             self.history.append({'time': datetime.now().strftime('%H:%M:%S'), 'heard': text,
                                  'reply': reply, 'actions': actions})
             self.logger.info(f"reply: {reply}  actions: {actions}")
+            llm = ', '.join(f"{s:.1f}" for s in self._llm_seconds) or 'none'
+            self.logger.info(f"timing: waited {waited:.1f}s for an earlier command ({self._brain_waiting} still waiting), "
+                             f"{'quick keyword' if quick else 'LLM' if self._llm_seconds else 'keyword fallback'} path, "
+                             f"LLM calls [{llm}] s, "
+                             f"total {time.monotonic() - asked:.1f}s for {text[:40]!r}")
         if speak:
             self.say(reply)
         return reply
@@ -1635,7 +1667,11 @@ class VoiceAgentInterface():
         messages += list(self._conversation)
         messages.append({'role': 'user', 'content': text})
         for _ in range(5):  # A few rounds of tool calls at most
-            response = client.chat.completions.create(model=model, messages=messages, tools=tools, temperature=0.3)
+            started = time.monotonic()
+            try:
+                response = client.chat.completions.create(model=model, messages=messages, tools=tools, temperature=0.3)
+            finally:
+                self._llm_seconds.append(time.monotonic() - started)
             message = response.choices[0].message
             if not message.tool_calls:
                 reply = clean_reply(message.content)
@@ -1645,6 +1681,9 @@ class VoiceAgentInterface():
             messages.append({'role': 'assistant', 'content': message.content or '',
                              'tool_calls': [t.model_dump() for t in message.tool_calls]})
             for call in message.tool_calls:
+                if self._overridden():  # the dashboard (or "stop") took over while the model was thinking
+                    self.logger.info(f"dropped {call.function.name}: a person took over")
+                    return "I've stopped, because you took over."
                 try:
                     arguments = json.loads(call.function.arguments or '{}')
                 except json.JSONDecodeError:
@@ -1837,12 +1876,22 @@ class VoiceAgentInterface():
             return f"Starting {spoken}."
         return command
 
-    def _take_over(self):
+    def _override_count(self):
+        return getattr(self.robot, 'override_count', 0)
+
+    def _overridden(self):
+        """True if a person took over (dashboard button or Stop, or "stop") since the current command was asked."""
+        return self._override_count() != self._asked_override
+
+    def _take_over(self, wheels=False):
         """
         A spoken action (move, turn, claw...) is a person taking over, so a running task or routine is stopped
-        first. Returns a reason to refuse instead if a behaviour is manoeuvring (it finishes first), else None.
+        first. Returns a reason to refuse instead if a behaviour is manoeuvring (it finishes first), or for a wheel
+        command (wheels=True) while a dashboard drive button is held (the dashboard wins), else None.
         """
         robot = self._need_robot()
+        if wheels and getattr(robot, 'dashboard_driving', False):
+            return "You're driving me from the dashboard, so I'll leave the wheels to you."
         if getattr(robot, 'movement_controlled', False):
             return "I'm busy getting out of the way. Try again in a moment."
         if getattr(robot, 'is_busy', False):
@@ -1889,7 +1938,7 @@ class VoiceAgentInterface():
 
     def _cmd_move(self, direction='forward', seconds=None, distance=None):
         robot = self._need_robot()
-        refusal = self._take_over()
+        refusal = self._take_over(wheels=True)
         if refusal:
             return refusal
         speed = getattr(robot, 'default_speed', 0.2)
@@ -1904,7 +1953,7 @@ class VoiceAgentInterface():
 
     def _cmd_turn(self, degrees=90):
         robot = self._need_robot()
-        refusal = self._take_over()
+        refusal = self._take_over(wheels=True)
         if refusal:
             return refusal
         degrees = max(-360.0, min(360.0, float(degrees)))

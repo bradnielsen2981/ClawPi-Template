@@ -131,11 +131,12 @@ def look_down():
         pass #ROBOT.SOUND.say("Looking Down")
     return jsonify({'message':'look down'})
 
-# Stop: ends the task, the routine, any behaviour's manoeuvre and any held dashboard button
+# Stop: ends the task, the routine, any behaviour's manoeuvre, any held dashboard button and any spoken command
 @app.route('/stop', methods=['GET','POST'])
 def stop():
     app.logger.info('stopping robot')
     if ROBOT:
+        ROBOT.override_voice() # also drops spoken commands still running or queued
         ROBOT.stop_task()
     return jsonify({'message':'stop'})
 
