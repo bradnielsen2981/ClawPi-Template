@@ -283,6 +283,7 @@ def voice_status():
              'listening':getattr(voice, 'listening', False),
              'state':getattr(voice, 'state', 'off') if getattr(voice, 'listening', False) else 'off',
              'sound_level':round(getattr(voice, 'sound_level', 0)),
+             'min_command_level':getattr(voice, 'min_command_level', 0), # quieter speech is ignored
              'transcript':[dict(line) for line in getattr(voice, 'transcript', [])]}
     if request.args.get('backends') and hasattr(voice, 'describe_backends'):
         reply['backends'] = voice.describe_backends() # slower (checks for Ollama), so only when asked

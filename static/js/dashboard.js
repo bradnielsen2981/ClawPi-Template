@@ -611,6 +611,9 @@ async function poll_voice_status(with_backends)
         show_voice_status(reply.listening, reply.state);
         // Loudness: about 3000 is ordinary speech close to the microphone
         if (!mic_monitor) { voice_level.style.width = (reply.listening ? Math.min(100, reply.sound_level / 30) : 0) + '%'; }
+        // The red line: speech quieter than this is ignored (the voice agent's min_command_level)
+        voice_threshold.style.display = reply.min_command_level ? 'block' : 'none';
+        voice_threshold.style.left = Math.min(100, (reply.min_command_level || 0) / 30) + '%';
         show_voice_transcript(reply.transcript);
         if (reply.backends) {
             var b = reply.backends;

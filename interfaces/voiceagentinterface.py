@@ -53,6 +53,11 @@ WAKE_PACKET = (0x03, 0x00)                 # AA 55 03 00 FB: "Hello Hiwonder" he
 SLEEP_PACKET = (0x02, 0x00)                # AA 55 02 00 FB: the chip went back to sleep
 MIC_RATE = 16000                           # Microphone recording: 16 kHz, mono, 16 bit
 CHUNK = 480                                # Samples per microphone chunk (30 ms)
+# How loud a sentence must be to count as a command, so background chatter is ignored (same scale as chunk_level
+# and the dashboard's Mic bar, where 3000 fills it). Speech close to the robot is about 2000-5000; people talking
+# across the room are quieter. Every sentence's level is logged in logs/voice.log: set this between the two.
+# 0 accepts everything.
+MIN_COMMAND_LEVEL = 1500
 
 # The chip's built-in command words (from Hiwonder's "Command Words and Response Protocol List").
 # Fill in names here as you find the codes (each one is printed when heard): {(0x01, 0x00): 'forward', ...}
@@ -97,6 +102,10 @@ VOICE_ENGINES = {'piper': 'Piper (offline)', 'openai': 'OpenAI voice (needs an O
 TTS_MODEL = 'tts-1'
 TTS_VOICE = 'onyx'
 STT_MODEL = 'whisper-1'
+# "drive left/right": the same curve as the dashboard's Drive buttons (DRIVE_SPEED/TURN_SPEED in robotinterface.py)
+DRIVE_SPEED = 0.15        # m/s forward
+DRIVE_TURN_SPEED = 0.5    # rad/s
+DEFAULT_LOOK_FOR_COLOURS = ['red', 'green', 'blue']  # "look for colours" with no colour named
 LLM_TIMEOUT = 8                # Seconds to wait for a language model before falling back to keywords (no retry)
 
 # --- Offline models (used when they are installed) -----------------------------------------------
@@ -309,6 +318,15 @@ def chunk_level(chunk):
     samples = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
     return float(np.sqrt(np.mean(samples * samples))) if samples.size else 0.0
 
+def speech_level(audio):
+    """How loud a recorded sentence is: the loudness of its loud parts (80th percentile of its 30 ms chunks),
+    so pauses between words don't pull it down."""
+    samples = np.frombuffer(audio, dtype=np.int16).astype(np.float32)
+    if samples.size < CHUNK:
+        return chunk_level(audio)
+    chunks = samples[:samples.size // CHUNK * CHUNK].reshape(-1, CHUNK)
+    return float(np.percentile(np.sqrt(np.mean(chunks * chunks, axis=1)), 80))
+
 def fix_misheard_numbers(text):
     """Speech to text often hears "two seconds" as "to seconds" or "too seconds": puts the "two" back."""
     return re.sub(r'\b(to|too)\s+(?=(seconds?|secs?|metres?|meters?|centimetres?|centimeters?|cm|degrees?)\b)',
@@ -460,6 +478,10 @@ def describe_function(function):
     return description, parameters
 
 
+class Superseded(Exception):
+    """A newer command arrived, so the one being worked on is dropped (see process_text)."""
+
+
 class VoiceAgentInterface():
 
     def __init__(self, robot=None, name=ROBOT_NAME, api_key=None, volume=None):
@@ -505,6 +527,7 @@ class VoiceAgentInterface():
         self.sound_level = 0.0            # Microphone loudness, updated while listening
         self.loud_threshold = 8000        # Loudness that counts as a loud sound (clap, bang)
         self.silence_seconds = 1.0        # Quiet time that ends a sentence
+        self.min_command_level = MIN_COMMAND_LEVEL  # quieter sentences are ignored (background chatter)
         self.max_record_seconds = 8.0
         self.start_timeout = 5.0          # Seconds to start talking after the wake word
         self.last_heard = ''              # The newest thing understood
@@ -526,6 +549,8 @@ class VoiceAgentInterface():
         self._brain_waiting = 0   # commands waiting for _brain_lock (logged in the timing lines)
         self._llm_seconds = []    # how long each language model call took for the current command
         self._asked_override = 0  # the robot's override_count when the current command was asked
+        self._command_number = 0  # goes up with every command: only the newest is worked on (see process_text)
+        self._number_lock = threading.Lock()
         self._conversation = deque(maxlen=12)  # Recent chat turns, so follow-up questions make sense
 
         # Commands the agent can carry out: name -> {'function', 'description', 'parameters'}
@@ -1533,6 +1558,12 @@ class VoiceAgentInterface():
             if self.wake_word:
                 self._say_prompt(NO_VOICE_PHRASE, NO_VOICE_SOUND)
             return
+        level = speech_level(audio)
+        if level < self.min_command_level:  # too quiet to be meant for the robot: background chatter
+            self.logger.info(f"ignored quiet speech: level {level:.0f} (needs {self.min_command_level})")
+            if self.wake_word:  # they did say the wake word, so tell them it wasn't heard
+                self._say_prompt(NO_VOICE_PHRASE, NO_VOICE_SOUND)
+            return
         if os.path.exists(HEARD_SOUND):
             self.play_sound(HEARD_SOUND)
         self.state = 'understanding'
@@ -1542,15 +1573,22 @@ class VoiceAgentInterface():
                 self.say("I can hear you, but I need Moonshine or Vosk installed to understand words.")
             return
         print(f"Voice agent heard: {text}")
-        self.logger.info(f"heard: {text}")
+        self.logger.info(f"heard (level {level:.0f}): {text}")
         self.last_heard = text
         self._heard_count += 1
         line = {'n': self._heard_count, 'time': datetime.now().strftime('%H:%M:%S'), 'heard': text, 'reply': None}
         self.transcript.append(line) # shown straight away; the reply is added when it is ready
         self._call(self.on_heard, text)
         if self.respond:
+            # Worked on in its own thread, so the microphone keeps listening: a new command said while the
+            # language model is still thinking replaces this one (see process_text)
             self.state = 'thinking'
-            line['reply'] = self.process_text(text, speak=True)
+            def respond():
+                try:
+                    line['reply'] = self.process_text(text, speak=True)
+                except Exception as e:
+                    self.logger.error(f"command failed: {e}")
+            threading.Thread(target=respond, daemon=True, name='voice-command').start()
 
     def _call(self, callback, *args):
         """Runs a user callback without letting its errors stop the listening thread."""
@@ -1604,7 +1642,13 @@ class VoiceAgentInterface():
 
         Returns:
             str: The reply.
+
+        Only the newest command is worked on: a command that arrives while an older one is still waiting for the
+        language model (or queued behind it) makes the older one give up straight away.
         """
+        with self._number_lock:
+            self._command_number += 1
+            number = self._command_number
         quick = self._quick_command(text)
         if quick == [('stop', {})]:
             # "stop" never waits behind another command, and makes the agent drop anything still running or queued
@@ -1629,9 +1673,13 @@ class VoiceAgentInterface():
             waited = time.monotonic() - asked
             actions = []
             reply = None
+            skipped = False
             if self._overridden():  # the dashboard took over while this command was queued
                 quick = []
                 reply = "I've dropped that, because you took over."
+            elif number != self._command_number:  # a newer command arrived while this one was queued
+                quick, skipped = [], True
+                reply = "Skipped, because a newer command arrived."
             elif quick:  # a simple command: do it straight away, without waiting for a language model
                 results = [str(self.run_command(name, **arguments)) for name, arguments in quick]
                 actions += [{'command': name, 'arguments': arguments, 'result': result}
@@ -1641,7 +1689,10 @@ class VoiceAgentInterface():
             client, model = (None, None) if quick or reply else self._chat_client()
             if client:
                 try:
-                    reply = self._llm_reply(client, model, text, actions)
+                    reply = self._llm_reply(client, model, text, actions, number)
+                except Superseded:
+                    skipped = True
+                    reply = "Skipped, because a newer command arrived."
                 except Exception as e:
                     self.logger.warning(f"language model failed, using keyword commands: {e}")
             if reply is None:
@@ -1653,15 +1704,18 @@ class VoiceAgentInterface():
             self.logger.info(f"reply: {reply}  actions: {actions}")
             llm = ', '.join(f"{s:.1f}" for s in self._llm_seconds) or 'none'
             self.logger.info(f"timing: waited {waited:.1f}s for an earlier command ({self._brain_waiting} still waiting), "
-                             f"{'quick keyword' if quick else 'LLM' if self._llm_seconds else 'keyword fallback'} path, "
+                             f"{'skipped' if skipped else 'quick keyword' if quick else 'LLM' if self._llm_seconds else 'keyword fallback'} path, "
                              f"LLM calls [{llm}] s, "
                              f"total {time.monotonic() - asked:.1f}s for {text[:40]!r}")
-        if speak:
+        if speak and not skipped:  # a skipped command says nothing: the newer one answers
             self.say(reply)
         return reply
 
-    def _llm_reply(self, client, model, text, actions):
-        """Hiwonder's agent_process + llm_control loop: the model picks tools, we run them, it answers."""
+    def _llm_reply(self, client, model, text, actions, number=None):
+        """
+        Hiwonder's agent_process + llm_control loop: the model picks tools, we run them, it answers.
+        Raises Superseded if a newer command arrives (number is this command's number, see process_text).
+        """
         tools = [{'type': 'function', 'function': {'name': name, 'description': c['description'],
                                                    'parameters': c['parameters']}}
                  for name, c in self.commands.items()]
@@ -1671,7 +1725,7 @@ class VoiceAgentInterface():
         for _ in range(5):  # A few rounds of tool calls at most
             started = time.monotonic()
             try:
-                response = client.chat.completions.create(model=model, messages=messages, tools=tools, temperature=0.3)
+                response = self._ask_llm(client, number, model=model, messages=messages, tools=tools, temperature=0.3)
             finally:
                 self._llm_seconds.append(time.monotonic() - started)
             message = response.choices[0].message
@@ -1683,6 +1737,9 @@ class VoiceAgentInterface():
             messages.append({'role': 'assistant', 'content': message.content or '',
                              'tool_calls': [t.model_dump() for t in message.tool_calls]})
             for call in message.tool_calls:
+                if number is not None and number != self._command_number:  # a newer command arrived: don't act
+                    self.logger.info(f"dropped {call.function.name}: a newer command arrived")
+                    raise Superseded()
                 if self._overridden():  # the dashboard (or "stop") took over while the model was thinking
                     self.logger.info(f"dropped {call.function.name}: a person took over")
                     return "I've stopped, because you took over."
@@ -1694,6 +1751,34 @@ class VoiceAgentInterface():
                 actions.append({'command': call.function.name, 'arguments': arguments, 'result': result})
                 messages.append({'role': 'tool', 'tool_call_id': call.id, 'content': str(result)})
         return "Sorry, that was too complicated for me."
+
+    def _ask_llm(self, client, number, **request):
+        """
+        One language model request, with a hard time limit. The client's own timeout only fires when the server
+        goes silent, and some services (e.g. OpenRouter) keep the connection alive while a slow model works, so a
+        request could take minutes. This gives up after the client's timeout (LLM_TIMEOUT) whatever happens, or
+        as soon as a newer command arrives (raises Superseded). A request given up on finishes in the background
+        and its answer is thrown away.
+        """
+        limit = client.timeout if isinstance(client.timeout, (int, float)) else LLM_TIMEOUT
+        result, done = {}, threading.Event()
+        def ask():
+            try:
+                result['response'] = client.chat.completions.create(**request)
+            except Exception as e:
+                result['error'] = e
+            finally:
+                done.set()
+        threading.Thread(target=ask, daemon=True, name='llm-request').start()
+        deadline = time.monotonic() + limit
+        while not done.wait(0.1):
+            if number is not None and number != self._command_number:
+                raise Superseded()
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"no answer from the language model in {limit:g} s")
+        if 'error' in result:
+            raise result['error']
+        return result['response']
 
     def _quick_command(self, text):
         """
@@ -1752,18 +1837,41 @@ class VoiceAgentInterface():
         if found:
             degrees = parse_number(found.group(1))
 
+        # Detections: "look for faces", "look for red", "detect objects", "stop looking" (before "stop")
+        if re.search(r'\bstop (?:looking|detecting|detection|searching)\b|\b(?:turn|switch) off (?:the )?detect', text):
+            return [('stop_looking', {})]
+        found = re.search(r'\b(?:look(?:ing)? for|detect|search for|find)\b', text)
+        if found:
+            rest = text[found.end():]
+            colours = [c for c in self._colour_names() if re.search(rf'\b{c}\b', rest)]
+            for target, words in (('objects', r'objects?|things?|stuff'), ('faces', r'faces?|people|persons?'),
+                                  ('colours', r'colou?rs?'), ('lines', r'lines?')):
+                if re.search(rf'\b({words})\b', rest):
+                    return [('look_for', {'target': target, 'colours': colours})]
+            if colours:  # "look for red"
+                return [('look_for', {'target': 'colours', 'colours': colours})]
         if re.search(r'\b(stop|halt|freeze|stay)\b', text):
             return [('stop', {})]
         if re.search(r'\b(spin|turn) (all the way )?around\b|full (turn|circle)|360', text):
             return [('turn', {'degrees': 360 if re.search(r'spin|full|360', text) else 180})]
-        # "look up", "look down 30 degrees", "tilt the camera up" (checked before driving, so "look down" isn't a move)
-        found = re.search(r'\blook (up|down)\b|\b(?:tilt|point|move) (?:the |your )?(?:camera|head) (up|down)\b'
-                          r'|\btilt (up|down)\b', text)
+        # Camera: "look up", "look left 30 degrees", "tilt the camera up", "centre the camera", "look straight ahead"
+        # (checked before driving, so "look left" isn't a turn and "look ahead" isn't a move)
+        if re.search(r'\b(cent(?:re|er)|reset|straighten) (?:the |your )?(?:camera|head|view)\b'
+                     r'|\b(?:camera|head) (?:to the )?(?:cent(?:re|er)|middle|straight)\b'
+                     r'|\blook (?:straight(?: ahead| forwards?)?|ahead|forwards?|in front)\b', text):
+            return [('look', {'direction': 'centre'})]
+        found = re.search(r'\blook (up|down|left|right)\b'
+                          r'|\b(?:tilt|point|move|turn|pan) (?:the |your )?(?:camera|head) (up|down|left|right)\b'
+                          r'|\btilt (up|down)\b|\bpan (left|right)\b', text)
         if found:
             return [('look', {'direction': next(g for g in found.groups() if g), 'degrees': degrees})]
         if re.search(r'\bturn\b|\brotate\b', text) and re.search(r'\b(left|right)\b', text):
             sign = 1 if 'left' in text else -1
             return [('turn', {'degrees': sign * (degrees or 90)})]
+        # "drive left/right" curves forward like the dashboard's Drive buttons (not a sideways slide)
+        found = re.search(r'\b(?:drive|curve|steer|veer) (?:to the )?(left|right)\b', text)
+        if found:
+            return [('drive', {'direction': found.group(1), 'seconds': seconds})]
         for direction, words in (('forward', r'forwards?|ahead|straight'), ('backward', r'backwards?|back|reverse'),
                                  ('left', r'(slide|strafe|move|go) left'), ('right', r'(slide|strafe|move|go) right')):
             if re.search(rf'\b({words})\b', text):
@@ -1847,6 +1955,9 @@ class VoiceAgentInterface():
     #-------------------------------------------
     # The robot's tasks and routines as voice commands
     MAX_VOICE_TIMELIMIT = 60 # seconds: the longest a task or routine started by voice may run
+    # Routines that only move the camera (never the wheels) may run longer by voice: name -> seconds (the default
+    # when no time is asked for, and the most allowed). Matches the dashboard's Track Face button.
+    LONG_VOICE_TIMELIMITS = {'face_tracking': 300}
 
     def add_robot_commands(self, robot):
         """
@@ -1866,22 +1977,39 @@ class VoiceAgentInterface():
                     continue
                 description, parameters = describe_function(function)
                 spoken = name.replace('_', ' ')
+                if 'timelimit' in parameters: # tell the model the voice time limit, not the function's own default
+                    default, limit = self._voice_timelimits(name, function)
+                    parameters['timelimit']['description'] = (
+                        f"Seconds to run before stopping by itself. Leave it out unless the user asks for a time: "
+                        f"it then runs for {default:g} seconds. At most {limit:g}.")
                 self.add_command(name, self._robot_command(name, spoken, start, function),
                                  f"Start the {kind} '{spoken}': {description} It keeps going until it finishes or "
                                  f"is stopped.", parameters,
                                  phrases=[f"{verb} {spoken}" for verb in ('start', 'begin', 'run', 'do')])
 
+    def _voice_timelimits(self, name, function):
+        """(default, most) seconds a task or routine may run when started by voice."""
+        if name in self.LONG_VOICE_TIMELIMITS:
+            limit = float(self.LONG_VOICE_TIMELIMITS[name])
+            return limit, limit
+        default = inspect.signature(function).parameters['timelimit'].default
+        default = default if isinstance(default, (int, float)) else self.MAX_VOICE_TIMELIMIT
+        return min(float(default), self.MAX_VOICE_TIMELIMIT), float(self.MAX_VOICE_TIMELIMIT)
+
     def _robot_command(self, name, spoken, start, function):
         """The function the voice command for one task or routine runs."""
         accepts_timelimit = 'timelimit' in inspect.signature(function).parameters
-        default_timelimit = inspect.signature(function).parameters['timelimit'].default if accepts_timelimit else None
         def command(**settings):
-            if accepts_timelimit: # spoken commands never run for long
-                timelimit = settings.get('timelimit', default_timelimit)
-                timelimit = self.MAX_VOICE_TIMELIMIT if not isinstance(timelimit, (int, float)) else timelimit
-                settings['timelimit'] = min(float(timelimit), self.MAX_VOICE_TIMELIMIT)
+            how_long = ''
+            if accepts_timelimit: # spoken commands never run for long (see MAX_VOICE_TIMELIMIT)
+                default, limit = self._voice_timelimits(name, function)
+                timelimit = settings.get('timelimit', default)
+                timelimit = default if not isinstance(timelimit, (int, float)) or timelimit <= 0 else timelimit
+                settings['timelimit'] = min(float(timelimit), limit)
+                seconds = settings['timelimit']
+                how_long = f" for {seconds / 60:g} minutes" if seconds >= 120 else f" for {seconds:g} seconds"
             start(name, when_done=lambda: self.say(f"{spoken.capitalize()} has finished."), **settings)
-            return f"Starting {spoken}."
+            return f"Starting {spoken}{how_long}."
         return command
 
     def _override_count(self):
@@ -1911,9 +2039,22 @@ class VoiceAgentInterface():
     def _add_default_commands(self):
         number, string = {'type': 'number'}, {'type': 'string'}
         self.add_command('move', self._cmd_move,
-            "Drive in a straight line. Give seconds or distance (metres); defaults to 2 seconds, at most 5.",
+            "Drive in a straight line: forward, backward, or left/right which SLIDES sideways without turning "
+            "(only when the user says slide, strafe, move or go left/right). Give seconds or distance (metres); "
+            "defaults to 2 seconds, at most 5.",
             {'direction': dict(string, enum=['forward', 'backward', 'left', 'right']),
              'seconds': number, 'distance': dict(number, description='metres')})
+        self.add_command('drive', self._cmd_drive,
+            "Drive forward in a curve to the left or right, like a car (the dashboard's Drive buttons). Use this "
+            "when the user says drive left/right. Seconds defaults to 2, at most 5.",
+            {'direction': dict(string, enum=['left', 'right']), 'seconds': number})
+        self.add_command('look_for', self._cmd_look_for,
+            "Turn on a camera detection: objects, faces, colours or lines (e.g. 'look for faces'). For colours, "
+            "optionally the colours to look for, e.g. ['red'].",
+            {'target': dict(string, enum=['objects', 'faces', 'colours', 'lines']),
+             'colours': {'type': 'array', 'items': string}})
+        self.add_command('stop_looking', self._cmd_stop_looking,
+            "Turn off all camera detections ('stop looking'). Also ends face tracking.")
         self.add_command('turn', self._cmd_turn, "Turn on the spot. Positive degrees turn left, negative right.",
                          {'degrees': number})
         self.add_command('stop', self._cmd_stop, "Stop moving, and stop any task or routine that is running.")
@@ -1924,8 +2065,9 @@ class VoiceAgentInterface():
         self.add_command('arm', self._cmd_arm, "Raise or lower the claw's arm.",
                          {'action': dict(string, enum=['raise', 'lower'])})
         self.add_command('look', self._cmd_look,
-            "Tilt the camera (the robot's head) up or down. Degrees is how far to tilt; defaults to 20.",
-            {'direction': dict(string, enum=['up', 'down']), 'degrees': number})
+            "Point the camera (the robot's head): up, down, left or right by some degrees (defaults to 20), or "
+            "'centre' to look straight ahead again. Only the camera moves, not the wheels.",
+            {'direction': dict(string, enum=['up', 'down', 'left', 'right', 'centre']), 'degrees': number})
         self.add_command('pick_up', self._cmd_pick_up, "Pick up the object in front of the claw.")
         self.add_command('put_down', self._cmd_put_down, "Put down whatever the claw is holding.")
         self.add_command('show_emotion', self._cmd_emotion, "Show a face on the robot's screen.",
@@ -1958,6 +2100,51 @@ class VoiceAgentInterface():
         else:
             robot.move_sideways(seconds, direction=direction)
         return f"I moved {direction} for {seconds:g} seconds."
+
+    def _cmd_drive(self, direction='left', seconds=None):
+        robot = self._need_robot()
+        refusal = self._take_over(wheels=True)
+        if refusal:
+            return refusal
+        seconds = min(float(seconds or 2.0), 5.0)  # Safety limit for spoken commands
+        robot.move(seconds, linear_x=DRIVE_SPEED, angular_z=DRIVE_TURN_SPEED * (1 if direction == 'left' else -1))
+        return f"I drove {direction} for {seconds:g} seconds."
+
+    def _colour_names(self):
+        """The colours the camera knows (from its colour settings), e.g. ['red', 'green', 'blue', ...]."""
+        camera = getattr(self.robot, 'CAMERA', None)
+        return list(getattr(camera, 'lab_colours', {}) or {})
+
+    def _cmd_look_for(self, target='objects', colours=None):
+        camera = getattr(self._need_robot(), 'CAMERA', None)
+        if camera is None:
+            return "My camera isn't running."
+        if target == 'objects':
+            if not camera.load_detection_model('yolo26n'):  # takes a few seconds the first time
+                return "I couldn't load my object detection model."
+            camera.add_detector('detect_object')
+        elif target == 'faces':
+            camera.add_detector('detect_face')
+        elif target == 'colours':
+            known = self._colour_names()
+            chosen = [c for c in (colours or []) if c in known] or \
+                     [c for c in DEFAULT_LOOK_FOR_COLOURS if c in known]
+            camera.set_detection_colours(chosen)
+            camera.add_detector('detect_colour')
+            return f"I'm looking for {', '.join(chosen)}." if chosen else "I don't know any colours to look for."
+        elif target == 'lines':
+            camera.set_line_detection_options(lines=True, crossings=True)
+            camera.add_detector('detect_line')
+        else:
+            return f"I can't look for {target}."
+        return f"I'm looking for {target}."
+
+    def _cmd_stop_looking(self):
+        camera = getattr(self._need_robot(), 'CAMERA', None)
+        if camera is None:
+            return "My camera isn't running."
+        camera.end_detection()  # the same as the dashboard's stop detection button (also ends face tracking)
+        return "I've stopped looking."
 
     def _cmd_turn(self, degrees=90):
         robot = self._need_robot()
@@ -2004,9 +2191,14 @@ class VoiceAgentInterface():
 
     def _cmd_look(self, direction='up', degrees=None):
         robot = self._need_robot()
-        step = abs(float(degrees or 20)) * (1 if direction == 'up' else -1)
+        if direction in ('centre', 'center'):
+            robot.centre_camera_view()
+            return "I'm looking straight ahead."
+        step = abs(float(degrees or 20)) * (1 if direction in ('up', 'left') else -1)
+        pan_step, tilt_step = (step, 0) if direction in ('left', 'right') else (0, step) # positive pan = left
         before = robot.get_camera_angles()
-        pan, tilt = robot.point_camera(robot.camera_pan, robot.camera_tilt + step) # kept inside the gimbal's limits
+        # point_camera keeps it inside the gimbal's limits
+        pan, tilt = robot.point_camera(robot.camera_pan + pan_step, robot.camera_tilt + tilt_step)
         if (pan, tilt) == before:
             return f"I can't look any further {direction}."
         return f"I looked {direction}."

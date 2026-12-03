@@ -242,8 +242,10 @@
                 <div class="card-body voice-stack">
                     <div class="d-flex align-items-center gap-2 small text-body-secondary">
                         <span>Mic</span>
-                        <div class="progress flex-grow-1 voice-level" role="progressbar" aria-label="Microphone loudness" aria-valuemin="0" aria-valuemax="100">
+                        <div class="progress flex-grow-1 voice-level" role="progressbar" aria-label="Microphone loudness" aria-valuemin="0" aria-valuemax="100" style="position: relative">
                             <div id="voice_level" class="progress-bar" style="width: 0%"></div>
+                            {# Commands quieter than this line are ignored as background chatter (MIN_COMMAND_LEVEL) #}
+                            <div id="voice_threshold" title="Commands must be louder than this line" style="position: absolute; top: 0; bottom: 0; width: 2px; left: 0; background: var(--bs-danger); display: none"></div>
                         </div>
                         <button id="mic_monitor_button" type="button" class="btn btn-sm btn-outline-secondary" title="Hear the robot's microphone in this browser" aria-label="Hear the robot's microphone" aria-pressed="false">
                             <i class="fa-solid fa-headphones" aria-hidden="true"></i> Hear mic
