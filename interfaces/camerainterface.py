@@ -124,6 +124,10 @@ class CameraInterface():
         # CAMERA.detectors['detect_line'].rois or CAMERA.detectors['detect_object'].confidence_level
         self.detectors = {cls.name: cls(self) for cls in DETECTOR_CLASSES}
         self.background_threads = []
+        # Detectors take turns on the frames: with N switched on, each runs every max(min_frame_turn, N) frames,
+        # on a different frame from the others (see detector_turn). Detections are sticky, so skipped frames
+        # keep the last result.
+        self.min_frame_turn = 2
 
         self.output_text = True            # Frame rate (and any output message) written on the video in yellow
         self.output_detection_text = False # Also write each detector's summary on the video
@@ -321,6 +325,7 @@ class CameraInterface():
                 self.rgb_frame = rgb
                 self.depth_frame = depth
                 self.rgb_frame_id += 1
+                frame_id = self.rgb_frame_id
 
             # Frame rate, averaged over each second
             currenttime = time.time()
@@ -340,9 +345,10 @@ class CameraInterface():
             with self.detector_lock:
                 current_detectors = list(self.active_detectors)
 
-            # Run each active detector (in the order of DETECTOR_CLASSES). None means no result yet.
+            # Run each active detector whose turn it is on this frame (see detector_turn). Between turns its last
+            # result stays. None means no result yet.
             for name, detector in self.detectors.items():
-                if name in current_detectors:
+                if name in current_detectors and (detector.runs_in_background or detector.due(frame_id)):
                     data = detector.detect(rgb, depth, local_detection_data.get(name, {}), currenttime)
                     if data is not None:
                         local_detection_data[name] = data
@@ -378,6 +384,21 @@ class CameraInterface():
                 self.frame = display
                 self.frame_id += 1
                 self.frame_ready.notify_all()
+
+    def detector_turn(self, name):
+        """
+        When a detector gets a turn on the frames. The detectors that are on take turns in the order of
+        DETECTOR_CLASSES: with N on, each runs every max(min_frame_turn, N) frames. E.g. with min_frame_turn = 2:
+        one detector runs on every 2nd frame, two on alternate frames, three on every 3rd frame each.
+
+        Returns:
+            tuple: (period, slot) - it runs on frames where frame number % period == slot. slot is None if the
+                   detector is off.
+        """
+        with self.detector_lock:
+            active = [n for n in self.detectors if n in self.active_detectors]
+        period = max(self.min_frame_turn, len(active))
+        return period, (active.index(name) if name in active else None)
 
     #-------------------------------------------
     # Detectors (each one lives in camera_detectors/). These run a detection directly on a frame.

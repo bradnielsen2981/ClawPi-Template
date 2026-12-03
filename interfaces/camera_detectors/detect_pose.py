@@ -141,7 +141,7 @@ class PoseDetector(Detector):
                 continue
             with camera.frame_lock:
                 bgr, frame_id = camera.rgb_frame, camera.rgb_frame_id
-            if bgr is None or frame_id == last_frame_id:
+            if bgr is None or frame_id == last_frame_id or not self.due(frame_id): # wait for its turn (see CameraInterface.detector_turn)
                 time.sleep(0.01)
                 continue
             last_frame_id = frame_id

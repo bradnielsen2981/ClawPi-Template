@@ -15,3 +15,4 @@ from .detect_face import FaceDetector
 # with CameraInterface(use_depth=True).
 DETECTOR_CLASSES = [LineDetector, ColourDetector, ObjectDetector, PoseDetector, FaceDetector]
 DETECTOR_NAMES = [cls.name for cls in DETECTOR_CLASSES] # 'detect_line', 'detect_colour', 'detect_object', 'detect_pose', 'detect_face'
+

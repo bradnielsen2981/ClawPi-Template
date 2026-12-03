@@ -39,7 +39,7 @@ TURN_SPEED = 0.5   # rad/s
 # DASHBOARD HOLD CONTROLS -----------------------------------------------------------
 # A dashboard button keeps its action going while it is held: the browser re-sends the action every 0.5 s.
 # If nothing is heard for HOLD_TIMEOUT seconds (lost wifi, crashed tab, missed mouse release) the robot stops.
-HOLD_TIMEOUT = 3.0  # seconds
+HOLD_TIMEOUT = 1.5  # seconds
 HOLD_RATE_HZ = 20   # how often a held action is updated
 ORBIT_RADIUS = 0.3  # metres, distance to the point the robot orbits around (in front of it)
 DIAGONAL = DRIVE_SPEED * math.sqrt(0.5)
@@ -142,13 +142,10 @@ class RobotInterface(ClawPi):
 
         super().__init__() # connects to the robot through ROS 2
 
-        # Start with the claw wide open. Nothing else sets it at boot, and the board's power-on pulse (1500 us) is
-        # at the fully-closed end for the claw, where the jaws can press together and stall the servo. This also
-        # gives the dashboard's hold-to-move claw buttons a known starting point.
-        try:
-            self.open_claw(duration=1.0, wait=False)
-        except Exception as e:
-            self.logger.error(f"Could not open the claw at startup: {e}")
+        # The claw starts closed (the board's power-on position). Nothing is sent to it, so it doesn't move or strain;
+        # it is only recorded as closed, so the dashboard's claw buttons know where it is: Open moves it straight
+        # away and Close has nothing to do.
+        self.remember_servo_position(CLAW_GRIP_SERVO_ID, CLAW_CLOSED)
 
         self.CAMERA = CameraInterface(node=self.node) # shares the robot's ROS connection
         self.CAMERA.start()

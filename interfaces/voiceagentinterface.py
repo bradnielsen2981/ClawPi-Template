@@ -97,7 +97,7 @@ VOICE_ENGINES = {'piper': 'Piper (offline)', 'openai': 'OpenAI voice (needs an O
 TTS_MODEL = 'tts-1'
 TTS_VOICE = 'onyx'
 STT_MODEL = 'whisper-1'
-LLM_TIMEOUT = 20               # Seconds to wait for a language model before falling back to keywords
+LLM_TIMEOUT = 8                # Seconds to wait for a language model before falling back to keywords (no retry)
 
 # --- Offline models (used when they are installed) -----------------------------------------------
 # Moonshine speech to text: pip install moonshine-voice (keep numpy==1.24.4). The models download here the first
@@ -149,7 +149,7 @@ DETECTOR_NOTES = {
     'detect_pose': "MediaPipe body pose. 'people' are the people found, nearest first, with 'gestures' (e.g. left_arm_up, arms_out, fallen); "
                    "left and right in gestures are the person's own left and right.",
     'detect_colour': "Colour blobs: one entry per colour it is looking for that it can see.",
-    'detect_line': "Line following. 'angle' is the line's direction in degrees (+ = turning left, - = turning right), 'offset' is pixels "
+    'detect_line': "Lines in the camera picture (not the line sensors under the robot). 'angle' is the line's direction in degrees (+ = turning left, - = turning right), 'offset' is pixels "
                    "from the picture's centre (- = left), 'crossing' is a junction ahead.",
     'detect_depth': "Depth camera. 'nearest' is the distance to the nearest obstacle and 'zones' the nearest in each part of the picture, in mm.",
 }
@@ -728,8 +728,10 @@ class VoiceAgentInterface():
             return None, None
         if provider == 'ollama' and not self._ollama_running(info['base_url']):
             return None, None
-        return self._client_for(info['base_url'], key, 60 if provider == 'ollama' else LLM_TIMEOUT), \
-            self._model_for(provider)
+        client = self._client_for(info['base_url'], key, 60 if provider == 'ollama' else LLM_TIMEOUT)
+        if provider != 'ollama':  # on a slow network, fall back to keywords after LLM_TIMEOUT rather than trying again
+            client = client.with_options(timeout=LLM_TIMEOUT, max_retries=0)
+        return client, self._model_for(provider)
 
     def test_llm(self):
         """
@@ -1766,10 +1768,10 @@ class VoiceAgentInterface():
                                  ('left', r'(slide|strafe|move|go) left'), ('right', r'(slide|strafe|move|go) right')):
             if re.search(rf'\b({words})\b', text):
                 return [('move', {'direction': direction, 'seconds': seconds, 'distance': metres})]
-        if re.search(r'\bpick (it |that |this )?up\b|\bgrab\b', text):
-            return [('pick_up', {})]
-        if re.search(r'\b(put|place|drop) (it |that |this )?down\b|\bdrop it\b|\blet go\b', text):
-            return [('put_down', {})]
+        if re.search(r'\bpick (it |that |this )?up\b', text):
+            return [('pick_up', {})]  # lower, close the claw, lift
+        if re.search(r'\b(put|place|drop) (it |that |this )?down\b|\bdrop it\b', text):
+            return [('put_down', {})]  # lower, open the claw, lift
         for part, actions in (('claw', r'claw|gripper|hand'), ('arm', r'arm|lift')):
             if re.search(rf'\b({actions})\b', text):
                 for action, words in (('open', r'open'), ('close', r'close|shut'), ('raise', r'raise|lift|up'),
@@ -1779,6 +1781,12 @@ class VoiceAgentInterface():
                             return [('claw', {'action': action})]
                         if action in ('raise', 'lower'):
                             return [('arm', {'action': action})]
+        # Just the claw words on their own: "grab", "release", "let go", "open", "close it"
+        if not re.search(r'\b(arm|lift|camera|head|eyes?|door|window)\b', text):
+            if re.search(r'\b(grab|grip|close|shut)\b', text):
+                return [('claw', {'action': 'close'})]
+            if re.search(r'\b(release|let go|open)\b', text):
+                return [('claw', {'action': 'open'})]
         for emotion in ('happy', 'sad', 'cute', 'proud', 'playful', 'evil', 'wink', 'crying'):
             if re.search(rf'\b{emotion}\b', text) and re.search(r'\b(be|look|face|show|feel|make)\b', text):
                 return [('show_emotion', {'emotion': emotion})]

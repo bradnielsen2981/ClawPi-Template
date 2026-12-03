@@ -11,13 +11,14 @@ import logging, time, sys, os, signal, threading, uuid
 # Each interface logs to its own file in the logs folder (see interfaces/loggerinterface.py):
 # flask.log, robot.log, camera.log, map.log, database.log ... Each file is emptied when the app starts.
 LOGGING = True              # False turns off ALL logging (every log file and the terminal warnings)
-LOG_LEVEL = logging.DEBUG   # logging.DEBUG also logs every SQL query; logging.WARNING only problems
+LOG_LEVEL = logging.INFO    # logging.DEBUG also logs every SQL query and LLM network step (lots of SD card writes); logging.WARNING only problems
 setup_logging(enabled=LOGGING, level=LOG_LEVEL)
 
 #---CONFIGURE APP---------------------------------------------------
 app = Flask(__name__)
 sys.tracebacklimit = 10
 app.config['SECRET_KEY'] = "ClawPi2026"
+app.config['TEMPLATES_AUTO_RELOAD'] = True # edited templates show on the next page load (debug mode used to do this)
 
 #---EMBED OBJECTS---------------------------------------------------
 DATABASE = Database("databases/test.db") # logs to logs/database.log
@@ -162,7 +163,7 @@ def start_face_tracking():
 
 # DASHBOARD HOLD-DOWN BUTTONS (movement, claw, camera pan/tilt)----------------------------
 # The dashboard sends /hold every 0.5 s while a button is held and /release when it is let go.
-# If the robot hears nothing for 3 seconds it stops by itself (see HOLD_TIMEOUT in robotinterface.py).
+# If the robot hears nothing for 1.5 seconds it stops by itself (see HOLD_TIMEOUT in robotinterface.py).
 # Each request carries a rising 'seq' number. Requests can arrive out of order, so an older one is ignored:
 # a late /hold must never restart the robot after the button was released.
 HOLD_SEQ = {'last': 0}
@@ -211,6 +212,7 @@ def sensor_data():
     imu = robot.get_imu_sensor(timeout=0) # timeout=0: use the latest reading, don't wait
     return jsonify({'loaded':True,
                     'voltage':robot.get_battery_voltage(timeout=0),
+                    'board_online':robot.board_online(), # False: the motor board has gone quiet (see clawpiinterface)
                     'imu':imu and {'rpy':imu['rpy'], 'accel':imu['accel'], 'gyro':imu['gyro']},
                     'line':robot.LINE_FOLLOWER.get_line_data(), # sensors, on_line, position, junction
                     'task':robot.task, 'routine':robot.routine, 'behaviours':list(robot.behaviours)})
@@ -607,7 +609,9 @@ if __name__ == '__main__':
     try:
         # CRITICAL: use_reloader=False prevents Flask from spawning a second process
         # which crashes the robot's hardware GPIO and Camera connections.
-        app.run(host='0.0.0.0', port=5000, debug=True, use_reloader=False)
+        # debug=False: Flask's debugger lets anyone on the network run code on the robot, and slows it down.
+        # Errors still go to logs/flask.log. (Set debug=True only on a private network while fixing a bug.)
+        app.run(host='0.0.0.0', port=5000, debug=False, use_reloader=False)
     except KeyboardInterrupt:
         pass
     finally:

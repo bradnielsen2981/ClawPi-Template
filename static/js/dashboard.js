@@ -5,6 +5,7 @@
 function hide_dashboard()
 {
     dashboard.style.display = "none";
+    board_offline_alert.style.setProperty('display', 'none', 'important');
     videofeed.innerHTML = ' ';
     mapfeed.innerHTML = ' ';
     show_map_status('off');
@@ -136,7 +137,7 @@ camera_centre_button.onclick = async function () {
 
 //---HOLD-DOWN BUTTONS (movement, claw, camera)---------------------------------------
 // While a .hold-btn is held its action is sent every HOLD_RESEND_MS. Letting go sends /release (stop).
-// If the robot hears nothing for 3 seconds it stops by itself, so a lost release can't leave it running.
+// If the robot hears nothing for 1.5 seconds it stops by itself, so a lost release can't leave it running.
 var HOLD_RESEND_MS = 500;
 var held = null;              // {button, timer} of the button being held
 var hold_seq = Date.now();    // numbers every hold/release so the robot ignores one that arrives late
@@ -428,8 +429,10 @@ function show_sensor_data(reply)
 {
     show_face_tracking(reply.routine == 'face_tracking');
     var v = reply.voltage;
-    sensor_voltage.textContent = v == null ? 'no reading' : v.toFixed(2) + ' V';
-    sensor_voltage.className = 'data-chip' + (v != null && v < LOW_VOLTAGE ? ' chip-low' : '');
+    var offline = reply.board_online === false; // the board's readings have stopped, so the voltage is an old one
+    sensor_voltage.textContent = v == null ? 'no reading' : v.toFixed(2) + ' V' + (offline ? ' (old)' : '');
+    sensor_voltage.className = 'data-chip' + (offline || (v != null && v < LOW_VOLTAGE) ? ' chip-low' : '');
+    board_offline_alert.style.setProperty('display', offline ? 'flex' : 'none', 'important');
 
     var imu = reply.imu;
     if (!imu) {

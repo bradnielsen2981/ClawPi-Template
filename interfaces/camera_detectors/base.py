@@ -99,6 +99,17 @@ class Detector():
         stopped producing results. Never less than a second, so a slow model's newest result isn't dropped."""
         return result.get('found') and now - result.get('time', now) > max(self.expire_time, 1.0)
 
+    def due(self, frame_id):
+        """True if it is this detector's turn on frame number frame_id (see CameraInterface.detector_turn)."""
+        period, slot = self.camera.detector_turn(self.name)
+        return slot is not None and frame_id % period == slot
+
+    @property
+    def runs_in_background(self):
+        """True if the slow work is done in background_loop (which waits for its turn itself), so detect() is
+        quick and can pass on the newest result every frame."""
+        return type(self).background_loop is not Detector.background_loop
+
     def prepare(self):
         """Called when the detector is turned on, e.g. to load a model. Returns False if it can't run."""
         return True

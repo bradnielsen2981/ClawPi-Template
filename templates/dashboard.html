@@ -38,6 +38,13 @@
     <div><strong>The robot shut itself down.</strong> <span id="shutdown_reason"></span> Load the robot to start again.</div>
 </div>
 
+{# Shown while the motor/servo board isn't reporting (its ROS node has stopped): driving and servos won't work #}
+<div id="board_offline_alert" class="alert alert-warning d-flex gap-2" role="alert" style="display:none !important">
+    <i class="fa-solid fa-plug-circle-exclamation mt-1"></i>
+    <div><strong>Motor board offline.</strong> The wheels, claw and camera servos won't respond. It should restart
+        by itself in a few seconds; if not, reboot the robot.</div>
+</div>
+
 {# The camera, cards and controls stay hidden until the robot has finished loading #}
 <div id="dashboard" class="row g-4" {% if not robot_loaded %}style="display:none"{% endif %}>
 

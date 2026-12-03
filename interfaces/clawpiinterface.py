@@ -166,6 +166,7 @@ class ClawPi:
         self._lock = threading.Lock()
         self._latest = {}
         self._events = {}
+        self._received = {}  # time.monotonic() each topic's latest message arrived
         self._button_callbacks = []
         self._servo_positions = {}  # last pulse sent to each servo
 
@@ -250,6 +251,7 @@ class ClawPi:
         def cb(msg):
             with self._lock:
                 self._latest[key] = msg
+                self._received[key] = time.monotonic()
             self._events[key].set()
             if callback:
                 callback(msg)
@@ -492,6 +494,11 @@ class ClawPi:
         angle = _clamp(angle, -90, 90)
         self.set_servo(servo_id, SERVO_CENTER + angle / 90.0 * 1000, duration, wait)
 
+    def remember_servo_position(self, servo_id, pulse):
+        """Record where a servo is without moving it, e.g. the claw known to be closed at startup.
+        get_servo_position() then returns it, so moves can carry on from there."""
+        self._servo_positions[int(servo_id)] = int(pulse)
+
     def get_servo_position(self, servo_id):
         """Return the last pulse this interface sent to servo_id, or None.
 
@@ -672,6 +679,16 @@ class ClawPi:
     # ------------------------------------------------------------------ #
     # Battery / button
     # ------------------------------------------------------------------ #
+    def board_online(self, max_age=5.0):
+        """True if the motor/servo board has reported in the last max_age seconds.
+
+        The board sends the battery voltage about once a second through the ros_robot_controller node. If that
+        node stops, wheel and servo commands go nowhere, and the last voltage reading stays frozen.
+        """
+        with self._lock:
+            received = self._received.get('battery')
+        return received is not None and time.monotonic() - received < max_age
+
     def get_battery_voltage(self, timeout=3.0):
         """Return the battery voltage in volts, or None.
 
