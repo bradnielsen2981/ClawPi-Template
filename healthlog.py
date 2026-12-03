@@ -65,9 +65,14 @@ def app_process():
     """(memory MB, threads) of app.py, or (None, None) if it isn't running."""
     for pid in filter(str.isdigit, os.listdir('/proc')):
         try:
-            if b'app.py' in open(f'/proc/{pid}/cmdline', 'rb').read():
-                status = dict(l.split(':', 1) for l in open(f'/proc/{pid}/status').read().splitlines() if ':' in l)
-                return int(status['VmRSS'].split()[0]) // 1024, int(status['Threads'])
+            args = open(f'/proc/{pid}/cmdline', 'rb').read().split(b'\0')
+            # The app itself: python whose script is app.py (not the VS Code debugger's launcher, which also
+            # has app.py further along its command line)
+            script = args[1] if len(args) > 1 else b''
+            if script != b'app.py' and not script.endswith(b'/app.py'):
+                continue
+            status = dict(l.split(':', 1) for l in open(f'/proc/{pid}/status').read().splitlines() if ':' in l)
+            return int(status['VmRSS'].split()[0]) // 1024, int(status['Threads'])
         except (OSError, KeyError, ValueError):
             continue
     return None, None
