@@ -3,7 +3,7 @@
 # Camera interface for the ClawPi's camera (or a Hiwonder ascamera depth camera).
 # Frames come straight from the ROS 2 topics published by the robot's bringup (no video server needed).
 # A background thread runs the detectors that are on over the newest frame, draws the results and keeps
-# the latest detection data ready for the robot code. Each detector (line, colour, YOLO26 objects, MediaPipe pose,
+# the latest detection data ready for the robot code. Each detector (line, colour, YOLO26 objects, MediaPipe pose, hands, face expressions,
 # faces) lives in its own file in camera_detectors/ - add a new one there and it can be used here straight away.
 # Run inside the MentorPi container, where ROS 2 is available.
 
@@ -653,7 +653,7 @@ class CameraInterface():
 
         Args:
             name (str): A detector from camera_detectors/, e.g. 'detect_line', 'detect_colour', 'detect_object',
-                        'detect_pose' or 'detect_face'.
+                        'detect_pose', 'detect_hand', 'detect_expression' or 'detect_face'.
             detect_once (bool, optional): If True, the detectors are turned off after the first round of results.
                                           Defaults to False.
         """
@@ -833,6 +833,29 @@ class CameraInterface():
         """
         from camera_detectors.detect_pose import GESTURES
         self.detectors['detect_pose'].watch_gestures = list(GESTURES) if gestures is None else [g for g in gestures if g in GESTURES]
+
+    def set_hand_gestures(self, gestures=None):
+        """
+        Chooses which gestures detect_hand reports (hands are always found).
+
+        Args:
+            gestures (list, optional): Names from camera_detectors/detect_hand.py GESTURES, e.g. ['open_palm', 'fist'].
+                                       None reports them all.
+        """
+        from camera_detectors.detect_hand import GESTURES
+        self.detectors['detect_hand'].watch_gestures = list(GESTURES) if gestures is None else [g for g in gestures if g in GESTURES]
+
+    def set_expressions(self, expressions=None):
+        """
+        Chooses which expressions detect_expression reports (faces are always found).
+
+        Args:
+            expressions (list, optional): Names from camera_detectors/detect_expression.py EXPRESSIONS,
+                                          e.g. ['smile', 'left_wink']. None reports them all.
+        """
+        from camera_detectors.detect_expression import EXPRESSIONS
+        self.detectors['detect_expression'].watch_expressions = (list(EXPRESSIONS) if expressions is None
+                                                                 else [e for e in expressions if e in EXPRESSIONS])
 
     def set_line_detection_colour(self, colour):
         """

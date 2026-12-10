@@ -106,7 +106,7 @@ face_tracking_button.onclick = async function () {
     else {
         // Tracking turns face detection on, so light up its button straight away (the poll keeps it in step)
         show_face_tracking(true);
-        if (detect_groups.face) { set_button_state(detect_groups.face, true); }
+        if (detect_groups.people) { show_people_model(detect_groups.people, 'face'); set_button_state(detect_groups.people, true); }
         await post('/start_face_tracking', {});
     }
 };
@@ -218,14 +218,48 @@ move_stop_button.onclick = function () { end_hold(); post('/stop', {}); };
 //---DETECTION BUTTONS----------------------------------------------------------------
 // Each detection is a .detect-group: a toggle button plus a dropdown of options (checkboxes or radios).
 var detect_groups = {};    // detector -> group element
-var DETECTOR_NAMES = { colour: 'detect_colour', line: 'detect_line', object: 'detect_object', pose: 'detect_pose',
-                       face: 'detect_face' };
+var DETECTOR_NAMES = { colour: ['detect_colour'], line: ['detect_line'], object: ['detect_object'],
+                       people: ['detect_pose', 'detect_hand', 'detect_expression', 'detect_face'] };
+// Detect People runs one of these at a time: radio value -> detector name
+var PEOPLE_MODELS = { pose: 'detect_pose', hand: 'detect_hand', expression: 'detect_expression', face: 'detect_face' };
 
+// People: the chosen model first, then the gestures ticked for it. Others: every ticked option.
 function chosen_options(group)
 {
+    if (group.dataset.detector === 'people') {
+        var model = people_model(group);
+        var panel = group.querySelector('.people-options[data-model="' + model + '"]');
+        var gestures = panel ? Array.from(panel.querySelectorAll('input.gesture:checked')).map(function (i) { return i.value; }) : [];
+        return [model].concat(gestures);
+    }
     return Array.from(group.querySelectorAll('.dropdown-menu input:checked'))
-                .filter(function (input) { return input.value && !input.classList.contains('pose-all'); })
+                .filter(function (input) { return input.value; })
                 .map(function (input) { return input.value; });
+}
+
+function people_model(group)
+{
+    var radio = group.querySelector('input.people-model:checked');
+    return radio ? radio.value : 'pose';
+}
+
+// Selects a people model and shows only its gestures
+function show_people_model(group, model)
+{
+    group.querySelectorAll('input.people-model').forEach(function (radio) { radio.checked = radio.value === model; });
+    group.querySelectorAll('.people-options').forEach(function (panel) { panel.hidden = panel.dataset.model !== model; });
+}
+
+// Whether the group's detection is running, given the robot's active detectors. For people, the menu also
+// follows whichever model is really on (e.g. face tracking turns face detection on).
+function sync_group(group, detectors)
+{
+    var running = DETECTOR_NAMES[group.dataset.detector].filter(function (name) { return detectors.includes(name); });
+    if (group.dataset.detector === 'people' && running.length && !running.includes(PEOPLE_MODELS[people_model(group)])) {
+        var model = Object.keys(PEOPLE_MODELS).find(function (m) { return PEOPLE_MODELS[m] === running[0]; });
+        show_people_model(group, model);
+    }
+    set_button_state(group, running.length > 0);
 }
 
 function set_button_state(group, on)
@@ -260,7 +294,7 @@ async function send_detection(group, on)
     var reply = await post('/set_detection', { detector: detector, on: on ? '1' : '0', options: options.join(',') });
     set_busy(group, false);
     if (reply.detectors) {
-        set_button_state(group, reply.detectors.includes(DETECTOR_NAMES[detector]));
+        sync_group(group, reply.detectors);
     } else {
         console.log(reply.message);
     }
@@ -278,19 +312,24 @@ document.querySelectorAll('.detect-group').forEach(function (group) {
     // The main button turns the detection on or off
     group.querySelector('.detect-toggle').addEventListener('click', function () {
         var turning_on = group.dataset.on !== '1';
-        // Turning face detection off also stops face tracking (the routine sees it go off and ends)
-        if (!turning_on && group.dataset.detector === 'face' && face_tracking_on) { show_face_tracking(false); }
+        // Turning people detection off also stops face tracking (the routine sees face detection go off and ends)
+        if (!turning_on && group.dataset.detector === 'people' && face_tracking_on) { show_face_tracking(false); }
         send_detection(group, turning_on);
     });
 
     // Changing the options while it is on updates the robot straight away
     group.querySelectorAll('.dropdown-menu input').forEach(function (input) {
         input.addEventListener('change', function () {
-            if (input.classList.contains('pose-all')) {
-                group.querySelectorAll('.dropdown-menu input[value]').forEach(function (box) { box.checked = input.checked; });
-            } else if (group.dataset.detector === 'pose') {
-                var boxes = Array.from(group.querySelectorAll('.dropdown-menu input[value]'));
-                group.querySelector('.pose-all').checked = boxes.every(function (box) { return box.checked; });
+            var panel = input.closest('.people-options');
+            if (input.classList.contains('people-model')) {
+                show_people_model(group, input.value);
+                // Switching away from face while tracking ends the tracking (its face detection is turned off)
+                if (input.value !== 'face' && face_tracking_on && group.dataset.on === '1') { show_face_tracking(false); }
+            } else if (input.classList.contains('gesture-all')) {
+                panel.querySelectorAll('input.gesture').forEach(function (box) { box.checked = input.checked; });
+            } else if (panel) {
+                var boxes = Array.from(panel.querySelectorAll('input.gesture'));
+                panel.querySelector('.gesture-all').checked = boxes.every(function (box) { return box.checked; });
             }
             if (group.dataset.on === '1') { send_detection(group, true); }
         });
@@ -327,9 +366,7 @@ async function poll_detection_data()
         camera_fps.textContent = reply.fps + ' fps';
         // Keep the buttons in step with what the robot is really doing (unless a change is being sent)
         Object.values(detect_groups).forEach(function (group) {
-            if (group.dataset.busy !== '1') {
-                set_button_state(group, reply.detectors.includes(DETECTOR_NAMES[group.dataset.detector]));
-            }
+            if (group.dataset.busy !== '1') { sync_group(group, reply.detectors); }
         });
         show_detection_data(reply.detectors, reply.data);
     } catch (error) {
@@ -389,9 +426,28 @@ var DESCRIBE = {
         (data.gestures || []).forEach(function (g) { parts.push(chip(g.replace(/_/g, ' '), 'chip-gesture')); });
         return parts.join(' ');
     },
+    detect_hand: function (data) {
+        var hands = data.hands || [];
+        if (!hands.length) { return nothing(); }
+        return hands.map(function (h) {
+            var text = (h.side ? h.side + ' hand' : 'hand');
+            if (h.fingers) { text += ', ' + h.fingers.length + ' fingers out'; }
+            var parts = [chip(text, 'chip-found')];
+            if (h.gesture) { parts.push(chip(h.gesture.replace(/_/g, ' '), 'chip-gesture')); }
+            return parts.join(' ');
+        }).join(' ');
+    },
+    detect_expression: function (data) {
+        var faces = data.faces || [];
+        if (!faces.length) { return nothing(); }
+        var parts = [chip(faces.length + (faces.length == 1 ? ' face' : ' faces'), 'chip-found')];
+        (data.expressions || []).forEach(function (e) { parts.push(chip(e.replace(/_/g, ' '), 'chip-gesture')); });
+        return parts.join(' ');
+    },
 };
 var DETECTOR_LABELS = { detect_colour: ['fa-palette', 'Colour'], detect_line: ['fa-route', 'Line'],
                     detect_object: ['fa-cube', 'Object'], detect_pose: ['fa-person-walking', 'Pose'],
+                    detect_hand: ['fa-hand', 'Hand'], detect_expression: ['fa-face-grin', 'Expression'],
                     detect_face: ['fa-face-smile', 'Face'], detect_depth: ['fa-layer-group', 'Depth'] };
 
 function show_detection_data(detectors, data)

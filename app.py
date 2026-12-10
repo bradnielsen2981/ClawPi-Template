@@ -477,11 +477,14 @@ def camera_centre():
     pan, tilt = ROBOT.centre_camera_view()
     return jsonify({'message':'camera centred', 'pan':pan, 'tilt':tilt})
 
+# The dashboard's Detect People menu runs one of these MediaPipe detectors at a time (pose and hand are heavy)
+PEOPLE_DETECTORS = {'pose':'detect_pose', 'face':'detect_face', 'hand':'detect_hand', 'expression':'detect_expression'}
+
 # Turn one detector on or off. Form fields:
-#   detector - colour, line, object, pose or face
+#   detector - colour, line, object or people
 #   on       - 1 to turn on (or update the options), 0 to turn off
-#   options  - comma separated: colours (red,green), line parts (line,crossing),
-#             a model name (yolo26n) or gestures (left_arm_up,fallen)
+#   options  - comma separated: colours (red,green), line parts (line,crossing), a model name (yolo26n), or
+#             for people the model first, then its gestures (pose,left_arm_up,fallen / hand,thumbs_up / expression,smile / face)
 @app.route('/set_detection', methods=['POST'])
 def set_detection():
     if not ROBOT:
@@ -490,10 +493,27 @@ def set_detection():
     detector = request.form.get('detector', '')
     on = request.form.get('on') == '1'
     options = [o for o in request.form.get('options', '').split(',') if o]
-    names = {'colour':'detect_colour', 'line':'detect_line', 'object':'detect_object', 'pose':'detect_pose',
-             'face':'detect_face'}
-    if detector not in names:
+    names = {'colour':'detect_colour', 'line':'detect_line', 'object':'detect_object'}
+    if detector not in names and detector != 'people':
         return jsonify({'message':'unknown detector'}), 400
+
+    if detector == 'people':
+        # Turning on: the chosen model replaces whichever people detector was on. Turning off: all of them stop.
+        model = options[0] if options and options[0] in PEOPLE_DETECTORS else 'pose'
+        gestures = options[1:]
+        for other, name in PEOPLE_DETECTORS.items():
+            if not on or other != model:
+                camera.remove_detector(name)
+        if on:
+            if model == 'pose':
+                camera.set_pose_gestures(gestures) # with no gestures it still finds people
+            elif model == 'hand':
+                camera.set_hand_gestures(gestures) # with no gestures it still finds hands
+            elif model == 'expression':
+                camera.set_expressions(gestures) # with no expressions it still finds faces
+            camera.add_detector(PEOPLE_DETECTORS[model]) # loads the model the first time (a second or two)
+        app.logger.info(f'detection people {model if on else "off"} {gestures}')
+        return jsonify({'message':'detection updated', 'detectors':camera.get_detectors()})
 
     if on and detector == 'colour':
         options = [c for c in options if c in camera.lab_colours]
@@ -504,10 +524,8 @@ def set_detection():
         model = options[0] if options and options[0] in OBJECT_MODELS else 'yolo26n'
         if not camera.load_detection_model(model): # takes a few seconds the first time
             return jsonify({'message':f'could not load {model}'}), 500
-    elif on and detector == 'pose':
-        camera.set_pose_gestures(options)
 
-    if on and (options or detector in ('pose', 'face')): # pose with no gestures still finds people; face has no options
+    if on and options:
         camera.add_detector(names[detector])
     else:
         camera.remove_detector(names[detector])

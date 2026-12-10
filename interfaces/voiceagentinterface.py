@@ -157,6 +157,12 @@ DETECTOR_NOTES = {
     'detect_face': "MediaPipe face detection. 'faces' are the faces found, biggest (usually nearest) first, with 'score' (confidence 0-1).",
     'detect_pose': "MediaPipe body pose. 'people' are the people found, nearest first, with 'gestures' (e.g. left_arm_up, arms_out, fallen); "
                    "left and right in gestures are the person's own left and right.",
+    'detect_hand': "MediaPipe hands. 'hands' are the hands found, nearest first, with 'side' (the person's own left or right hand), "
+                   "'gesture' (open_palm, fist, pointing_up, thumbs_up, thumbs_down, victory or i_love_you), 'fingers' (the fingers "
+                   "stretched out) and 'pinch' (thumb to index finger, 0 = touching, 1 = wide open).",
+    'detect_expression': "MediaPipe face expressions. 'faces' are the faces found, nearest first, with 'expressions' (smile, mouth_open, "
+                         "eyes_closed, left_wink, right_wink, eyebrows_up, pucker, head_left, head_right); left and right are the "
+                         "person's own left and right.",
     'detect_colour': "Colour blobs: one entry per colour it is looking for that it can see.",
     'detect_line': "Lines in the camera picture (not the line sensors under the robot). 'angle' is the line's direction in degrees (+ = turning left, - = turning right), 'offset' is pixels "
                    "from the picture's centre (- = left), 'crossing' is a junction ahead.",
@@ -164,7 +170,8 @@ DETECTOR_NOTES = {
 }
 # Detection fields that are noise to a language model (timestamps, body points, every line segment...)
 DETECTION_NOISE = {'time', 'landmarks', 'segments', 'intersections', 'points', 'line', 'lines', 'corners', 'frame_size',
-                   'largest', 'point', 'center', 'centre', 'area', 'size'}
+                   'largest', 'point', 'center', 'centre', 'area', 'size',
+                   'keypoints', 'blendshapes'}
 
 def clean_detections(detectors, data, width=640, height=480):
     """
@@ -268,6 +275,28 @@ def describe_detections(detectors, data, width=640):
                     sentences.append("Pose detector: " + listed(parts) + ".")
                 else:
                     sentences.append("Pose detector: no people.")
+            elif name == 'detect_hand':
+                hands = d.get('hands') or []
+                if hands:
+                    parts = []
+                    for h in hands[:2]:
+                        text = f"{'a ' + h['side'] if h.get('side') else 'a'} hand {where(h['centre'][0])}"
+                        if h.get('gesture'):
+                            text += f" ({nice(h['gesture'])})"
+                        parts.append(text)
+                    sentences.append("Hand detector: " + listed(parts) + ".")
+                else:
+                    sentences.append("Hand detector: no hands.")
+            elif name == 'detect_expression':
+                faces = d.get('faces') or []
+                if faces:
+                    f = faces[0]
+                    text = f"a face {where(f['centre'][0])}"
+                    if f.get('expressions'):
+                        text += " (" + listed([nice(e) for e in f['expressions']]) + ")"
+                    sentences.append("Expression detector: " + text + ".")
+                else:
+                    sentences.append("Expression detector: no faces.")
             elif name == 'detect_colour':
                 blobs = []
                 for colour, blob in d.items():
