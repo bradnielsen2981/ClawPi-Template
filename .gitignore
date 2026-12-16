@@ -17,5 +17,5 @@ logs/*.log
 # API keys and LLM settings saved from the dashboard (see interfaces/voiceagentinterface.py) - never commit these
 secrets/
 
-# Pictures saved with the camera button (see /save_photo in app.py)
+# Pictures saved with the camera button (see /save_photo in routes/camera.py)
 static/photos/
