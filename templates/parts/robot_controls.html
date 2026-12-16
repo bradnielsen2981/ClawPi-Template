@@ -1,0 +1,120 @@
+{# Shared by dashboard.html and config.html #}
+{# Options for the detection menus. Colours are the ones calibrated in Hiwonder's lab_tool. #}
+{% set colours = [('red', 'Red', '#e03131'), ('green', 'Green', '#2f9e44'), ('blue', 'Blue', '#1c7ed6'),
+                  ('yellow', 'Yellow', '#fab005'), ('dark_green', 'Dark green', '#0b5d2a'),
+                  ('black', 'Black', '#111111'), ('white', 'White', '#ffffff')] %}
+{% set default_colours = ['red', 'green', 'blue'] %}
+{% set object_models = [('yolo26n', 'Everyday objects', 'person, cup, chair, bottle...'),
+                        ('best_traffic_26', 'Traffic signs', 'go, right, park, red, green, crosswalk'),
+                        ('best_garbage_26', 'Garbage', '12 kinds of rubbish'),
+                        ('best_FourLineFollowing', 'Track signs', 'traffic signs plus one, two (slower)')] %}
+{# Detect People: one MediaPipe model at a time, each with the gestures it can report (none for face) #}
+{% set people_models = [('pose', 'Pose', 'whole body, from about a metre away',
+                         [('left_arm_up', 'Left arm up'), ('right_arm_up', 'Right arm up'), ('both_arms_up', 'Both arms up'),
+                          ('arms_out', 'Arms out'), ('fallen', 'Fallen over')]),
+                        ('hand', 'Hand', 'hand signs, close up',
+                         [('open_palm', 'Open palm'), ('fist', 'Fist'), ('pointing_up', 'Pointing up'),
+                          ('thumbs_up', 'Thumbs up'), ('thumbs_down', 'Thumbs down'), ('victory', 'Victory'),
+                          ('i_love_you', 'I love you')]),
+                        ('expression', 'Face expressions', 'smile, wink, head turn, within about 2 m',
+                         [('smile', 'Smile'), ('mouth_open', 'Mouth open'), ('eyes_closed', 'Eyes closed'),
+                          ('left_wink', 'Left wink'), ('right_wink', 'Right wink'), ('eyebrows_up', 'Eyebrows up'),
+                          ('pucker', 'Pucker (kiss)'), ('head_left', 'Head turned left'), ('head_right', 'Head turned right')]),
+                        ('face', 'Face', 'faces, fast', [])] %}
+
+<!-- Camera and detection buttons -->
+<div class="card">
+    <div class="card-body">
+
+        <!-- Detection -->
+        <div class="control-section">
+            <span class="control-heading">Detection</span>
+            <div class="d-flex flex-wrap gap-2">
+
+                <!-- Colour: several colours, one checked per frame -->
+                <div class="btn-group detect-group" data-detector="colour">
+                    <button type="button" class="btn btn-outline-secondary detect-toggle" title="Turn colour detection on or off" aria-label="Turn colour detection on or off"><i class="fa-solid fa-palette"></i> Detect Colour</button>
+                    <button type="button" class="btn btn-outline-secondary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="Choose colour detection options" aria-label="Choose colour detection options">
+                        <span class="visually-hidden">Choose colours</span>
+                    </button>
+                    <div class="dropdown-menu">
+                        <h6 class="dropdown-header">Colours <small class="fw-normal">(one checked per frame, in turn)</small></h6>
+                        {% for value, label, swatch in colours %}
+                        <label class="dropdown-item">
+                            <input class="form-check-input" type="checkbox" value="{{ value }}" {% if value in default_colours %}checked{% endif %}>
+                            <span class="swatch" style="background:{{ swatch }}"></span> {{ label }}
+                        </label>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <!-- Line: lines and/or intersections -->
+                <div class="btn-group detect-group" data-detector="line">
+                    <button type="button" class="btn btn-outline-secondary detect-toggle" title="Turn line detection on or off" aria-label="Turn line detection on or off"><i class="fa-solid fa-route"></i> Detect Line</button>
+                    <button type="button" class="btn btn-outline-secondary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="Choose line detection options" aria-label="Choose line detection options">
+                        <span class="visually-hidden">Choose line options</span>
+                    </button>
+                    <div class="dropdown-menu">
+                        <h6 class="dropdown-header">Look for</h6>
+                        <label class="dropdown-item"><input class="form-check-input" type="checkbox" value="line" checked> <i class="fa-solid fa-grip-lines-vertical fa-fw"></i> Lines</label>
+                        <label class="dropdown-item"><input class="form-check-input" type="checkbox" value="crossing" checked> <i class="fa-solid fa-plus fa-fw"></i> Line intersections</label>
+                    </div>
+                </div>
+
+                <!-- Object: one YOLO model at a time -->
+                <div class="btn-group detect-group" data-detector="object">
+                    <button type="button" class="btn btn-outline-secondary detect-toggle" title="Turn object detection on or off" aria-label="Turn object detection on or off"><i class="fa-solid fa-cube"></i> Detect Object</button>
+                    <button type="button" class="btn btn-outline-secondary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="Choose object detection options" aria-label="Choose object detection options">
+                        <span class="visually-hidden">Choose model</span>
+                    </button>
+                    <div class="dropdown-menu">
+                        <h6 class="dropdown-header">YOLO model</h6>
+                        {% for value, label, hint in object_models %}
+                        <label class="dropdown-item">
+                            <input class="form-check-input" type="radio" name="object_model" value="{{ value }}" {% if loop.first %}checked{% endif %}>
+                            <span>{{ label }}<small class="d-block text-body-secondary">{{ hint }}</small></span>
+                        </label>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <!-- People: one MediaPipe model at a time (pose, hand or face), plus that model's gestures -->
+                <div class="btn-group detect-group" data-detector="people">
+                    <button type="button" class="btn btn-outline-secondary detect-toggle" title="Turn people detection on or off" aria-label="Turn people detection on or off"><i class="fa-solid fa-person"></i> Detect People</button>
+                    <button type="button" class="btn btn-outline-secondary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="Choose people detection options" aria-label="Choose people detection options">
+                        <span class="visually-hidden">Choose what to detect</span>
+                    </button>
+                    <div class="dropdown-menu">
+                        <h6 class="dropdown-header">Detect <small class="fw-normal">(one at a time)</small></h6>
+                        {% for value, label, hint, model_gestures in people_models %}
+                        <label class="dropdown-item">
+                            <input class="form-check-input people-model" type="radio" name="people_model" value="{{ value }}" {% if loop.first %}checked{% endif %}>
+                            <span>{{ label }}<small class="d-block text-body-secondary">{{ hint }}</small></span>
+                        </label>
+                        {% endfor %}
+                        {% for value, label, hint, model_gestures in people_models if model_gestures %}
+                        <div class="people-options" data-model="{{ value }}" {% if not loop.first %}hidden{% endif %}>
+                            <div class="dropdown-divider"></div>
+                            <h6 class="dropdown-header">{{ 'Expressions' if value == 'expression' else label ~ ' gestures' }}</h6>
+                            <label class="dropdown-item fw-medium"><input class="form-check-input gesture-all" type="checkbox" checked> All gestures</label>
+                            {% for gesture, gesture_label in model_gestures %}
+                            <label class="dropdown-item"><input class="form-check-input gesture" type="checkbox" value="{{ gesture }}" checked> {{ gesture_label }}</label>
+                            {% endfor %}
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <!-- Depth: no depth camera fitted yet -->
+                <button type="button" class="btn btn-outline-secondary" disabled title="No depth camera fitted" aria-label="Depth camera (no depth camera fitted)">
+                    <i class="fa-solid fa-layer-group"></i> Depth Camera
+                </button>
+
+                <button id="stop_detection_button" type="button" class="btn btn-outline-danger" title="Stop all detection" aria-label="Stop all detection">
+                    <i class="fa-solid fa-ban"></i> Stop all
+                </button>
+            </div>
+        </div>
+
+    </div>
+</div>

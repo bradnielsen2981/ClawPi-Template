@@ -33,7 +33,6 @@ DEPTH_IMAGE_TOPIC = '/ascamera/camera_publisher/depth0/image_raw' # only with a 
 #   exposure 20 ms + gamma 200 -> 18 fps, brightness 65/255   (auto: 5 fps, brightness 81/255)
 # The settings are applied with v4l2-ctl and saved, so they come back each time the robot starts.
 CAMERA_DEVICE = '/dev/video0'
-CAMERA_SETTINGS_FILE = '/home/ubuntu/.config/clawpi/camera_settings.json'
 CAMERA_DEFAULTS = {'auto_exposure': True, 'exposure_ms': 20, 'gamma': 67, 'brightness': 0}  # the camera's own
 CAMERA_FAST = {'auto_exposure': False, 'exposure_ms': 20, 'gamma': 200, 'brightness': 0}     # ~18 fps indoors
 # Reliable, keep only the newest frame. The camera publishes RELIABLE (and large depth frames
@@ -203,7 +202,6 @@ class CameraInterface():
         """
         Starts the background camera threads if the camera initialized successfully.
         """
-        self.load_camera_settings()
         if self.status == "Ready":
             self.status = "Running"
             self.thread = threading.Thread(target=self.update, daemon=True)
@@ -248,9 +246,10 @@ class CameraInterface():
         except (KeyError, ValueError):
             return None
 
-    def set_camera_settings(self, auto_exposure=None, exposure_ms=None, gamma=None, brightness=None, save=True):
+    def set_camera_settings(self, auto_exposure=None, exposure_ms=None, gamma=None, brightness=None):
         """
-        Changes the camera's exposure. Leave a setting as None to keep it as it is.
+        Changes the camera's exposure. Leave a setting as None to keep it as it is. The settings are not saved here:
+        the robot saves them in the database's config table (camera.*) and applies them when it starts.
 
         Args:
             auto_exposure (bool, optional): True lets the camera choose the exposure (bright, but slow indoors).
@@ -258,7 +257,6 @@ class CameraInterface():
                                            frame rate but a darker picture (about 20 ms gives ~18 fps).
             gamma (int, optional): 1-500 (camera default 67). Higher brightens the dark parts of the picture.
             brightness (int, optional): -128 to 127 (default 0). Added to every pixel.
-            save (bool, optional): True remembers the settings for next time the robot starts.
 
         Returns:
             dict: The settings now in use (see get_camera_settings()), or None if the camera can't be reached.
@@ -277,24 +275,44 @@ class CameraInterface():
         settings = self.get_camera_settings()
         if settings:
             self.logger.info(f"camera settings: {settings}")
-            if save:
-                try:
-                    os.makedirs(os.path.dirname(CAMERA_SETTINGS_FILE), exist_ok=True)
-                    with open(CAMERA_SETTINGS_FILE, 'w') as f:
-                        json.dump(settings, f)
-                except OSError as e:
-                    self.logger.warning(f"Couldn't save the camera settings: {e}")
         return settings
 
-    def load_camera_settings(self):
-        """Applies the settings saved by set_camera_settings(), if there are any. Called by start()."""
-        try:
-            with open(CAMERA_SETTINGS_FILE) as f:
-                saved = json.load(f)
-        except (OSError, ValueError):
-            return None
-        keys = ('auto_exposure', 'exposure_ms', 'gamma', 'brightness')
-        return self.set_camera_settings(save=False, **{k: saved[k] for k in keys if k in saved})
+    #---DETECTOR SETTINGS (from the config table)------------------------------------------
+    def apply_detector_settings(self, settings):
+        """
+        Sets detector settings by name, e.g. {'detect_face.confidence_level': 0.6,
+        'detect_expression.thresholds.smile': 0.4, 'detection.expire_time': 1.5}. A detector whose model is
+        already loaded is reloaded (in the background) when its confidence_level changes, since the model reads
+        it only when it is made.
+
+        Args:
+            settings (dict): '<detector>.<attribute>' or '<detector>.<dict attribute>.<item>' -> value.
+        """
+        reload = set()
+        for key, value in settings.items():
+            if key == 'detection.expire_time':
+                self.detection_data_expire_time = float(value)
+                continue
+            parts = key.split('.')
+            detector = self.detectors.get(parts[0])
+            if detector is None or len(parts) not in (2, 3):
+                continue
+            if len(parts) == 3: # an entry in a dict, e.g. detect_expression.thresholds.smile
+                table = getattr(detector, parts[1], None)
+                if isinstance(table, dict):
+                    table[parts[2]] = value
+                continue
+            if not hasattr(detector, parts[1]) or getattr(detector, parts[1]) == value:
+                continue
+            setattr(detector, parts[1], value)
+            if parts[1] == 'confidence_level' and parts[0] != 'detect_object': # YOLO reads it on every frame
+                reload.add(detector)
+        for detector in reload:
+            model = getattr(detector, 'detector', None) or getattr(detector, 'recognizer', None) or \
+                    getattr(detector, 'landmarker', None)
+            if model is not None and hasattr(detector, 'load'):
+                self.logger.info(f"Reloading {detector.name} with confidence {detector.confidence_level}")
+                threading.Thread(target=detector.load, daemon=True).start()
 
     def update(self):
         """

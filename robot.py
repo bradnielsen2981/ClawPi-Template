@@ -13,20 +13,23 @@ import logging, sys, os, time
 from interfaces.robotinterface import RobotInterface
 from interfaces.robot_routines import Routines
 from interfaces.databaseinterface import Database
+from interfaces.configinterface import Config
 
 class Robot(RobotInterface, Routines):
     # The tasks below, by name: used by ROBOT.start_task(name) and the voice agent ("start automated search")
     TASKS = ['automated_search']
 
-    def __init__(self, DATABASE=None):
-        # Initialize the underlying hardware and camera threads
-        super().__init__()
-
+    def __init__(self, DATABASE=None, CONFIG=None):
         # Connect the database securely
         if DATABASE is None:
             self.DATABASE = Database("databases/test.db")
         else:
             self.DATABASE = DATABASE
+        # Saved settings (the config table, see interfaces/configinterface.py), applied while the robot starts
+        self.CONFIG = CONFIG if CONFIG is not None else Config(self.DATABASE)
+
+        # Initialize the underlying hardware and camera threads
+        super().__init__()
         return
 
     # Write a function for automated search

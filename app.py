@@ -2,6 +2,7 @@
 
 from flask import *
 from interfaces.databaseinterface import Database
+from interfaces.configinterface import Config
 from interfaces.hashinginterface import *
 from robot import Robot
 from interfaces.loggerinterface import setup_logging
@@ -22,6 +23,7 @@ app.config['TEMPLATES_AUTO_RELOAD'] = True # edited templates show on the next p
 
 #---EMBED OBJECTS---------------------------------------------------
 DATABASE = Database("databases/test.db") # logs to logs/database.log
+CONFIG = Config(DATABASE) # saved settings in the database's config table (logs/config.log), see the Configure Robot page
 ROBOT = None
 SHUTDOWN_REASON = None # why the robot last shut itself down (e.g. a routine crashed), shown on the dashboard
 
@@ -38,13 +40,14 @@ def forget_shut_down_robot():
 #---ONE USER AT A TIME-----------------------------------------------
 # Only one browser can be logged in. The logged in browser holds ACTIVE_USER['token'].
 # If it goes quiet for LOGIN_TIMEOUT seconds (tab closed without logging out) the lock is released.
-LOGIN_TIMEOUT = 60
+LOGIN_TIMEOUT = 60 # the default: the config page's general.login_timeout setting is used when there is one
 ACTIVE_USER = {'token': None, 'last_seen': 0}
 ACTIVE_USER_LOCK = threading.Lock()
 PUBLIC_ROUTES = ('login', 'logout', 'static')
 
 def someone_else_logged_in():
-    return ACTIVE_USER['token'] is not None and time.time() - ACTIVE_USER['last_seen'] < LOGIN_TIMEOUT
+    timeout = CONFIG.get('general.login_timeout', LOGIN_TIMEOUT)
+    return ACTIVE_USER['token'] is not None and time.time() - ACTIVE_USER['last_seen'] < timeout
 
 # Runs before every request: only the logged in browser can use the app
 @app.before_request
@@ -108,7 +111,67 @@ def dashboard():
     loaded = 0
     if ROBOT:
         loaded = 1
-    return render_template('dashboard.html', robot_loaded=loaded)
+    return render_template('dashboard.html', robot_loaded=loaded, is_admin=is_admin())
+
+#---CONFIGURE ROBOT PAGE---------------------------------------------------------------------
+# Settings are saved in the database's config table (interfaces/configinterface.py) and applied to the robot as
+# soon as they change. They can be changed while the robot is off: they are used the next time it loads.
+def is_admin():
+    return session.get('permission') == 'admin'
+
+def admin_only():
+    """None for an admin, otherwise the reply to send back (the config page and its settings are admin only)."""
+    if is_admin():
+        return None
+    app.logger.warning(f"{request.endpoint} refused for {request.remote_addr}: not an admin")
+    return jsonify({'message':'admin permission required'}), 403
+
+@app.route('/config', methods=['GET'])
+def config():
+    if not 'userid' in session:
+        return redirect('/')
+    if not is_admin():
+        return redirect('/dashboard')
+    return render_template('config.html', robot_loaded=1 if ROBOT else 0, is_admin=True,
+                           settings={kind: CONFIG.all(kind) for kind in ('interface', 'detector', 'general')})
+
+@app.route('/config_values', methods=['GET'])
+def config_values():
+    refused = admin_only()
+    if refused:
+        return refused
+    kind = request.args.get('type') or None
+    return jsonify({'settings':CONFIG.all(kind)})
+
+@app.route('/set_config', methods=['POST'])
+def set_config():
+    refused = admin_only()
+    if refused:
+        return refused
+    key, value = request.form.get('key', ''), request.form.get('value')
+    try:
+        value = CONFIG.set(key, value)
+    except KeyError:
+        return jsonify({'message':f'no setting called {key}'})
+    except ValueError as e:
+        return jsonify({'message':str(e)})
+    return jsonify({'message':'saved', 'key':key, 'value':value})
+
+@app.route('/reset_config', methods=['POST'])
+def reset_config():
+    refused = admin_only()
+    if refused:
+        return refused
+    key, kind = request.form.get('key') or None, request.form.get('type') or None
+    if not key and not kind:
+        return jsonify({'message':'say which setting (key) or card (type) to reset'})
+    try:
+        values = CONFIG.reset(key=key, type=kind)
+    except KeyError:
+        return jsonify({'message':f'no setting called {key}'})
+    except ValueError as e:
+        return jsonify({'message':str(e)})
+    return jsonify({'message':'reset', 'values':values})
 
 # load the robot
 @app.route('/load_robot', methods=['GET','POST'])
@@ -117,7 +180,7 @@ def load_robot():
     if not ROBOT:
         app.logger.info('Loading Robot')
         SHUTDOWN_REASON = None
-        ROBOT = Robot(DATABASE)
+        ROBOT = Robot(DATABASE, CONFIG)
         time.sleep(3) #takes 3 seconds to load the robot
         #ROBOT.SOUND.say("Hello my name is Wally")
     return jsonify({'message':'robot loaded'})
@@ -354,6 +417,9 @@ def llm_settings():
 
 @app.route('/set_llm_settings', methods=['POST'])
 def set_llm_settings():
+    refused = admin_only()
+    if refused:
+        return refused
     robot = ROBOT
     if not robot or not hasattr(robot.SOUND, 'set_llm_settings'):
         return jsonify({'message':'voice agent not running'})
@@ -394,12 +460,16 @@ def voice_settings():
 
 @app.route('/set_piper_voice', methods=['POST'])
 def set_piper_voice():
+    refused = admin_only()
+    if refused:
+        return refused
     robot = ROBOT
     if not robot or not hasattr(robot.SOUND, 'set_piper_voice'):
         return jsonify({'message':'voice not available'})
     name = request.form.get('voice', '')
-    if not robot.SOUND.set_piper_voice(name):
+    if not robot.SOUND.set_piper_voice(name, save=False):
         return jsonify({'message':f'no Piper voice called {name}'})
+    CONFIG.set('voice.piper_voice', name, notify=False) # already in use, just remember it
     app.logger.info(f'piper voice: {name}')
     return jsonify({'message':'voice changed', 'voice':robot.SOUND.get_piper_voice()})
 
@@ -412,13 +482,17 @@ def say_test_phrase():
     if not text:
         return jsonify({'message':'nothing to say'})
     if request.form.get('voice') and hasattr(robot.SOUND, 'set_piper_voice'):
-        robot.SOUND.set_piper_voice(request.form['voice'])
+        if robot.SOUND.set_piper_voice(request.form['voice'], save=False):
+            CONFIG.set('voice.piper_voice', robot.SOUND.get_piper_voice(), notify=False)
     robot.SOUND.stop_speaking() # a new test replaces one still being spoken
     robot.SOUND.say(text, voice='piper')
     return jsonify({'message':'speaking'})
 
 @app.route('/set_volume', methods=['POST'])
 def set_volume():
+    refused = admin_only()
+    if refused:
+        return refused
     robot = ROBOT
     if not robot:
         return jsonify({'message':'robot not loaded'})
@@ -426,26 +500,31 @@ def set_volume():
         volume = max(0, min(100, int(float(request.form.get('volume', '')))))
     except ValueError:
         return jsonify({'message':'volume must be a number 0-100'})
-    robot.SOUND.set_volume(volume)
+    CONFIG.set('voice.volume', volume) # saved, and the robot sets the speaker (Robot.apply_config)
     reply_volume = robot.SOUND.get_volume() if hasattr(robot.SOUND, 'get_volume') else volume
     return jsonify({'message':'volume set', 'volume':reply_volume})
 
 
 # DASHBOARD CAMERA CONTROLS---------------------------------------------------------------
 
-# Camera exposure (the "Picture" settings under the camera view): a short exposure gives a faster frame rate
+# Camera exposure (the Picture and frame rate card on the config page): a short exposure gives a faster frame rate.
+# Saved in the config table as camera.*; the robot applies them to the camera when they change.
+def saved_camera_settings():
+    return {key[len('camera.'):]: value for key, value in CONFIG.get_prefix('camera.').items()}
+
 @app.route('/camera_settings', methods=['GET'])
 def camera_settings():
     robot = ROBOT
     if not robot:
-        return jsonify({'loaded':False})
+        return jsonify({'loaded':False, 'settings':saved_camera_settings()})
     return jsonify({'loaded':True, 'settings':robot.CAMERA.get_camera_settings()})
 
 @app.route('/set_camera_settings', methods=['POST'])
 def set_camera_settings():
+    refused = admin_only()
+    if refused:
+        return refused
     robot = ROBOT
-    if not robot:
-        return jsonify({'message':'robot not loaded'})
     from interfaces.camerainterface import CAMERA_DEFAULTS, CAMERA_FAST
     preset = request.form.get('preset')
     if preset in ('fast', 'default'):
@@ -460,9 +539,15 @@ def set_camera_settings():
                     changes[key] = float(request.form[key])
         except ValueError:
             return jsonify({'message':'settings must be numbers'})
-    settings = robot.CAMERA.set_camera_settings(**changes)
+    try:
+        CONFIG.set_many({'camera.' + key: value for key, value in changes.items()}) # the robot applies them
+    except (KeyError, ValueError) as e:
+        return jsonify({'message':f'settings not saved: {e}'})
+    if not robot:
+        return jsonify({'message':'saved, used when the robot loads', 'settings':saved_camera_settings()})
+    settings = robot.CAMERA.get_camera_settings()
     if settings is None:
-        return jsonify({'message':'the camera settings could not be changed'})
+        return jsonify({'message':'saved, but the camera can\'t be reached'})
     app.logger.info(f'camera settings: {settings}')
     return jsonify({'message':'camera settings changed', 'settings':settings})
 
@@ -476,6 +561,19 @@ def camera_centre():
         return jsonify({'message':'robot not loaded'})
     pan, tilt = ROBOT.centre_camera_view()
     return jsonify({'message':'camera centred', 'pan':pan, 'tilt':tilt})
+
+# Save the camera picture (as shown, with detections drawn) in static/photos. Replies with its web address.
+@app.route('/save_photo', methods=['POST'])
+def save_photo():
+    robot = ROBOT
+    if not robot:
+        return jsonify({'message':'robot not loaded'})
+    path = robot.CAMERA.save_frame_as_image()
+    if not path:
+        return jsonify({'message':'no picture to save'})
+    url = '/static/photos/' + os.path.basename(path)
+    app.logger.info(f'photo saved: {path}')
+    return jsonify({'message':'saved', 'url':url})
 
 # The dashboard's Detect People menu runs one of these MediaPipe detectors at a time (pose and hand are heavy)
 PEOPLE_DETECTORS = {'pose':'detect_pose', 'face':'detect_face', 'hand':'detect_hand', 'expression':'detect_expression'}

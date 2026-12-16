@@ -42,24 +42,27 @@ class FaceDetector(Detector):
             self.full_range = full_range
         try:
             mp = import_mediapipe()
-            if self.detector is not None:
-                self.detector.close()
-            self.detector = mp.solutions.face_detection.FaceDetection(
+            # Make the new detector first, then swap: the camera thread may be using the old one right now
+            new = mp.solutions.face_detection.FaceDetection(
                 model_selection=1 if self.full_range else 0, min_detection_confidence=self.confidence_level)
+            old, self.detector = self.detector, new
+            if old is not None:
+                time.sleep(0.5) # let a detection that started with the old one finish
+                old.close()
             return True
         except Exception as e:
-            self.logger.error(f"Face detector could not be loaded: {e}")
-            self.detector = None
+            self.logger.error(f"Face detector could not be loaded: {e}") # a working old one is kept
             return False
 
     def detect(self, rgb, depth, previous, now):
-        if self.detector is None:
+        detector = self.detector # read once: load() may swap it while this runs
+        if detector is None:
             return None
         height, width = rgb.shape[:2]
         small = rgb
         if width > DETECTION_WIDTH:
             small = cv2.resize(rgb, (DETECTION_WIDTH, int(height * DETECTION_WIDTH / width)))
-        results = self.detector.process(cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
+        results = detector.process(cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
 
         faces = []
         for detection in results.detections or []:

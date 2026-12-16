@@ -3,28 +3,6 @@
     <link rel="stylesheet" href="/static/css/dashboard.css">
 {% endblock %}
 {% block content %}
-{# Options for the detection menus. Colours are the ones calibrated in Hiwonder's lab_tool. #}
-{% set colours = [('red', 'Red', '#e03131'), ('green', 'Green', '#2f9e44'), ('blue', 'Blue', '#1c7ed6'),
-                  ('yellow', 'Yellow', '#fab005'), ('dark_green', 'Dark green', '#0b5d2a'),
-                  ('black', 'Black', '#111111'), ('white', 'White', '#ffffff')] %}
-{% set default_colours = ['red', 'green', 'blue'] %}
-{% set object_models = [('yolo26n', 'Everyday objects', 'person, cup, chair, bottle...'),
-                        ('best_traffic_26', 'Traffic signs', 'go, right, park, red, green, crosswalk'),
-                        ('best_garbage_26', 'Garbage', '12 kinds of rubbish'),
-                        ('best_FourLineFollowing', 'Track signs', 'traffic signs plus one, two (slower)')] %}
-{# Detect People: one MediaPipe model at a time, each with the gestures it can report (none for face) #}
-{% set people_models = [('pose', 'Pose', 'whole body, from about a metre away',
-                         [('left_arm_up', 'Left arm up'), ('right_arm_up', 'Right arm up'), ('both_arms_up', 'Both arms up'),
-                          ('arms_out', 'Arms out'), ('fallen', 'Fallen over')]),
-                        ('hand', 'Hand', 'hand signs, close up',
-                         [('open_palm', 'Open palm'), ('fist', 'Fist'), ('pointing_up', 'Pointing up'),
-                          ('thumbs_up', 'Thumbs up'), ('thumbs_down', 'Thumbs down'), ('victory', 'Victory'),
-                          ('i_love_you', 'I love you')]),
-                        ('expression', 'Face expressions', 'smile, wink, head turn, within about 2 m',
-                         [('smile', 'Smile'), ('mouth_open', 'Mouth open'), ('eyes_closed', 'Eyes closed'),
-                          ('left_wink', 'Left wink'), ('right_wink', 'Right wink'), ('eyebrows_up', 'Eyebrows up'),
-                          ('pucker', 'Pucker (kiss)'), ('head_left', 'Head turned left'), ('head_right', 'Head turned right')]),
-                        ('face', 'Face', 'faces, fast', [])] %}
 
 <div class="page-header flex-wrap" id="banner">
     <span class="page-icon"><i class="fa-solid fa-gauge-high"></i></span>
@@ -32,7 +10,12 @@
         <h1>Dashboard</h1>
         <p>Load the robot to see its camera and controls</p>
     </div>
-    <div class="ms-auto d-flex align-items-center gap-2">
+    <div class="ms-auto d-flex align-items-center gap-2 flex-wrap">
+        {# What the voice agent is doing. Its card (listen, transcript, typed commands) is on the Configure Robot page. #}
+        <a id="voice_badge" href="{{ '/config' if is_admin else '#' }}" class="badge text-bg-secondary text-decoration-none"
+           title="Voice agent: listening is turned on and off on the Configure Robot page" {% if not robot_loaded %}style="display:none"{% endif %}>
+            <i class="fa-solid fa-microphone" aria-hidden="true"></i> <span id="voice_badge_text">voice off</span>
+        </a>
         <div id="loader" class="loader"></div>
         <button id="load_robot_button" type="button" title="Start the robot" aria-label="Load the robot" class="btn btn-success" {% if robot_loaded %}style="display:none"{% endif %}>
             <i class="fa-solid fa-play"></i> Load Robot
@@ -40,21 +23,15 @@
         <button id="shutdown_robot_button" type="button" title="Stop the robot and turn off its camera" aria-label="Shut down the robot" class="btn btn-outline-danger" {% if not robot_loaded %}style="display:none"{% endif %}>
             <i class="fa-solid fa-power-off"></i> Shutdown Robot
         </button>
+        {% if is_admin %}
+        <a id="configure_robot_button" href="/config" title="Camera picture, voice agent and detector settings" aria-label="Configure the robot" class="btn btn-outline-info">
+            <i class="fa-solid fa-sliders"></i> Configure Robot
+        </a>
+        {% endif %}
     </div>
 </div>
 
-{# Shown if the robot shuts itself down, e.g. because a routine crashed #}
-<div id="shutdown_alert" class="alert alert-danger d-flex gap-2" role="alert" style="display:none !important">
-    <i class="fa-solid fa-triangle-exclamation mt-1"></i>
-    <div><strong>The robot shut itself down.</strong> <span id="shutdown_reason"></span> Load the robot to start again.</div>
-</div>
-
-{# Shown while the motor/servo board isn't reporting (its ROS node has stopped): driving and servos won't work #}
-<div id="board_offline_alert" class="alert alert-warning d-flex gap-2" role="alert" style="display:none !important">
-    <i class="fa-solid fa-plug-circle-exclamation mt-1"></i>
-    <div><strong>Motor board offline.</strong> The wheels, claw and camera servos won't respond. It should restart
-        by itself in a few seconds; if not, reboot the robot.</div>
-</div>
+{% include "parts/robot_alerts.html" %}
 
 {# The camera, cards and controls stay hidden until the robot has finished loading #}
 <div id="dashboard" class="row g-4" {% if not robot_loaded %}style="display:none"{% endif %}>
@@ -62,315 +39,13 @@
     <!-- FIRST COLUMN (2/3): camera, controls and detection data -->
     <div class="col-lg-8 d-flex flex-column gap-4">
 
-        <!-- Camera view -->
-        <div class="card">
-            <div class="card-header d-flex align-items-center">
-                <h2 class="card-title"><i class="fa-solid fa-video"></i> Camera</h2>
-                <span id="camera_fps" class="badge text-bg-secondary ms-auto">offline</span>
-            </div>
-            <div class="card-body">
-                <div id="videofeed" class="video-frame"> </div>
-
-                <!-- Exposure: the camera can only take a frame as fast as its exposure time -->
-                <details id="picture_settings" class="picture-settings mt-3">
-                    <summary>Picture and frame rate</summary>
-                    <p class="small text-body-secondary mt-2 mb-2">
-                        With auto exposure the camera lengthens each frame to make the picture bright, which is slow
-                        indoors (about 5 fps). A short exposure with gamma turned up runs at about 18 fps.
-                    </p>
-                    <div class="d-flex flex-wrap gap-2 mb-3">
-                        <button id="camera_fast_button" type="button" class="btn btn-sm btn-outline-primary">
-                            <i class="fa-solid fa-gauge-high" aria-hidden="true"></i> Fast (~18 fps)
-                        </button>
-                        <button id="camera_default_button" type="button" class="btn btn-sm btn-outline-secondary">
-                            <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Camera defaults (auto)
-                        </button>
-                    </div>
-                    <div class="form-check form-switch mb-2">
-                        <input id="auto_exposure_switch" class="form-check-input" type="checkbox" role="switch">
-                        <label class="form-check-label small" for="auto_exposure_switch">Auto exposure</label>
-                    </div>
-                    <div class="picture-sliders">
-                        <label for="exposure_slider" class="small d-flex">Exposure<span id="exposure_value" class="ms-auto text-body-secondary">-</span></label>
-                        <input id="exposure_slider" type="range" class="form-range" min="5" max="160" step="5" value="20" data-setting="exposure_ms">
-                        <label for="gamma_slider" class="small d-flex">Gamma (brightens shadows)<span id="gamma_value" class="ms-auto text-body-secondary">-</span></label>
-                        <input id="gamma_slider" type="range" class="form-range" min="1" max="500" step="1" value="67" data-setting="gamma">
-                        <label for="brightness_slider" class="small d-flex">Brightness<span id="brightness_value" class="ms-auto text-body-secondary">-</span></label>
-                        <input id="brightness_slider" type="range" class="form-range" min="-128" max="127" step="1" value="0" data-setting="brightness">
-                    </div>
-                    <p id="picture_note" class="small text-body-secondary mb-0"></p>
-                </details>
-            </div>
-        </div>
+        {% include "parts/camera_card.html" %}
 
         <div id="robot_buttons" class="d-flex flex-column gap-4">
 
-            <!-- Camera and detection buttons -->
-            <div class="card">
-                <div class="card-body">
+            {% include "parts/robot_controls.html" %}
 
-                    <!-- Camera tilt and pan -->
-                    <div class="control-section">
-                        <span class="control-heading">Camera</span>
-                        <div class="d-flex flex-wrap align-items-center gap-3">
-                            <div class="control-group">
-                                <span class="control-label">Tilt</span>
-                                <div class="btn-group" role="group" aria-label="Camera tilt">
-                                    <button type="button" class="btn btn-outline-secondary hold-btn" data-action="camera_up" title="Tilt the camera up (hold)" aria-label="Tilt the camera up (hold down)"><i class="fa-solid fa-chevron-up"></i></button>
-                                    <button type="button" class="btn btn-outline-secondary hold-btn" data-action="camera_down" title="Tilt the camera down (hold)" aria-label="Tilt the camera down (hold down)"><i class="fa-solid fa-chevron-down"></i></button>
-                                </div>
-                            </div>
-                            <div class="control-group">
-                                <span class="control-label">Pan</span>
-                                <div class="btn-group" role="group" aria-label="Camera pan">
-                                    <button type="button" class="btn btn-outline-secondary hold-btn" data-action="camera_left" title="Pan the camera left (hold)" aria-label="Pan the camera left (hold down)"><i class="fa-solid fa-chevron-left"></i></button>
-                                    <button type="button" class="btn btn-outline-secondary hold-btn" data-action="camera_right" title="Pan the camera right (hold)" aria-label="Pan the camera right (hold down)"><i class="fa-solid fa-chevron-right"></i></button>
-                                </div>
-                            </div>
-                            <button id="camera_centre_button" type="button" class="btn btn-outline-secondary" title="Point the camera straight ahead" aria-label="Point the camera straight ahead">
-                                <i class="fa-solid fa-crosshairs"></i> Centre
-                            </button>
-                            <button id="face_tracking_button" type="button" class="btn btn-outline-primary" title="Turn the camera to follow the nearest face" aria-label="Start face tracking">
-                                <i class="fa-solid fa-face-smile" aria-hidden="true"></i> Track face
-                            </button>
-                            <span id="camera_angles" class="small text-body-secondary"></span>
-                        </div>
-                    </div>
-
-                    <!-- Detection -->
-                    <div class="control-section">
-                        <span class="control-heading">Detection</span>
-                        <div class="d-flex flex-wrap gap-2">
-
-                            <!-- Colour: several colours, one checked per frame -->
-                            <div class="btn-group detect-group" data-detector="colour">
-                                <button type="button" class="btn btn-outline-secondary detect-toggle" title="Turn colour detection on or off" aria-label="Turn colour detection on or off"><i class="fa-solid fa-palette"></i> Detect Colour</button>
-                                <button type="button" class="btn btn-outline-secondary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="Choose colour detection options" aria-label="Choose colour detection options">
-                                    <span class="visually-hidden">Choose colours</span>
-                                </button>
-                                <div class="dropdown-menu">
-                                    <h6 class="dropdown-header">Colours <small class="fw-normal">(one checked per frame, in turn)</small></h6>
-                                    {% for value, label, swatch in colours %}
-                                    <label class="dropdown-item">
-                                        <input class="form-check-input" type="checkbox" value="{{ value }}" {% if value in default_colours %}checked{% endif %}>
-                                        <span class="swatch" style="background:{{ swatch }}"></span> {{ label }}
-                                    </label>
-                                    {% endfor %}
-                                </div>
-                            </div>
-
-                            <!-- Line: lines and/or intersections -->
-                            <div class="btn-group detect-group" data-detector="line">
-                                <button type="button" class="btn btn-outline-secondary detect-toggle" title="Turn line detection on or off" aria-label="Turn line detection on or off"><i class="fa-solid fa-route"></i> Detect Line</button>
-                                <button type="button" class="btn btn-outline-secondary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="Choose line detection options" aria-label="Choose line detection options">
-                                    <span class="visually-hidden">Choose line options</span>
-                                </button>
-                                <div class="dropdown-menu">
-                                    <h6 class="dropdown-header">Look for</h6>
-                                    <label class="dropdown-item"><input class="form-check-input" type="checkbox" value="line" checked> <i class="fa-solid fa-grip-lines-vertical fa-fw"></i> Lines</label>
-                                    <label class="dropdown-item"><input class="form-check-input" type="checkbox" value="crossing" checked> <i class="fa-solid fa-plus fa-fw"></i> Line intersections</label>
-                                </div>
-                            </div>
-
-                            <!-- Object: one YOLO model at a time -->
-                            <div class="btn-group detect-group" data-detector="object">
-                                <button type="button" class="btn btn-outline-secondary detect-toggle" title="Turn object detection on or off" aria-label="Turn object detection on or off"><i class="fa-solid fa-cube"></i> Detect Object</button>
-                                <button type="button" class="btn btn-outline-secondary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="Choose object detection options" aria-label="Choose object detection options">
-                                    <span class="visually-hidden">Choose model</span>
-                                </button>
-                                <div class="dropdown-menu">
-                                    <h6 class="dropdown-header">YOLO model</h6>
-                                    {% for value, label, hint in object_models %}
-                                    <label class="dropdown-item">
-                                        <input class="form-check-input" type="radio" name="object_model" value="{{ value }}" {% if loop.first %}checked{% endif %}>
-                                        <span>{{ label }}<small class="d-block text-body-secondary">{{ hint }}</small></span>
-                                    </label>
-                                    {% endfor %}
-                                </div>
-                            </div>
-
-                            <!-- People: one MediaPipe model at a time (pose, hand or face), plus that model's gestures -->
-                            <div class="btn-group detect-group" data-detector="people">
-                                <button type="button" class="btn btn-outline-secondary detect-toggle" title="Turn people detection on or off" aria-label="Turn people detection on or off"><i class="fa-solid fa-person"></i> Detect People</button>
-                                <button type="button" class="btn btn-outline-secondary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="Choose people detection options" aria-label="Choose people detection options">
-                                    <span class="visually-hidden">Choose what to detect</span>
-                                </button>
-                                <div class="dropdown-menu">
-                                    <h6 class="dropdown-header">Detect <small class="fw-normal">(one at a time)</small></h6>
-                                    {% for value, label, hint, model_gestures in people_models %}
-                                    <label class="dropdown-item">
-                                        <input class="form-check-input people-model" type="radio" name="people_model" value="{{ value }}" {% if loop.first %}checked{% endif %}>
-                                        <span>{{ label }}<small class="d-block text-body-secondary">{{ hint }}</small></span>
-                                    </label>
-                                    {% endfor %}
-                                    {% for value, label, hint, model_gestures in people_models if model_gestures %}
-                                    <div class="people-options" data-model="{{ value }}" {% if not loop.first %}hidden{% endif %}>
-                                        <div class="dropdown-divider"></div>
-                                        <h6 class="dropdown-header">{{ 'Expressions' if value == 'expression' else label ~ ' gestures' }}</h6>
-                                        <label class="dropdown-item fw-medium"><input class="form-check-input gesture-all" type="checkbox" checked> All gestures</label>
-                                        {% for gesture, gesture_label in model_gestures %}
-                                        <label class="dropdown-item"><input class="form-check-input gesture" type="checkbox" value="{{ gesture }}" checked> {{ gesture_label }}</label>
-                                        {% endfor %}
-                                    </div>
-                                    {% endfor %}
-                                </div>
-                            </div>
-
-                            <!-- Depth: no depth camera fitted yet -->
-                            <button type="button" class="btn btn-outline-secondary" disabled title="No depth camera fitted" aria-label="Depth camera (no depth camera fitted)">
-                                <i class="fa-solid fa-layer-group"></i> Depth Camera
-                            </button>
-
-                            <button id="stop_detection_button" type="button" class="btn btn-outline-danger" title="Stop all detection" aria-label="Stop all detection">
-                                <i class="fa-solid fa-ban"></i> Stop all
-                            </button>
-                        </div>
-                    </div>
-
-                </div>
-            </div>
-
-            <!-- Detection data -->
-            <div class="card">
-                <div class="card-header d-flex align-items-center">
-                    <h2 class="card-title"><i class="fa-solid fa-list-check"></i> Detection Data</h2>
-                </div>
-                <div class="card-body">
-                    <div id="detection_data">
-                        <p class="text-body-secondary mb-0">No detection running.</p>
-                    </div>
-                    <details class="raw-data mt-3">
-                        <summary>Raw data</summary>
-                        <pre id="detection_raw">{}</pre>
-                    </details>
-                </div>
-            </div>
-
-            <!-- Voice agent: turn listening on and off, and see what it has heard -->
-            <div id="voice_card" class="card">
-                <div class="card-header d-flex align-items-center gap-2">
-                    <h2 class="card-title"><i class="fa-solid fa-microphone"></i> Voice Agent</h2>
-                    <span id="voice_status" class="badge text-bg-secondary ms-auto">off</span>
-                    <button id="voice_toggle_button" type="button" class="btn btn-outline-success" title="Start listening for voice commands" aria-label="Start listening">
-                        <i class="fa-solid fa-microphone" aria-hidden="true"></i> Listen
-                    </button>
-                </div>
-                {# Spacing: every block and field is 0.75rem apart (voice-stack), each label 0.25rem above its control #}
-                <div class="card-body voice-stack">
-                    <div class="d-flex align-items-center gap-2 small text-body-secondary">
-                        <span>Mic</span>
-                        <div class="progress flex-grow-1 voice-level" role="progressbar" aria-label="Microphone loudness" aria-valuemin="0" aria-valuemax="100" style="position: relative">
-                            <div id="voice_level" class="progress-bar" style="width: 0%"></div>
-                            {# Commands quieter than this line are ignored as background chatter (MIN_COMMAND_LEVEL) #}
-                            <div id="voice_threshold" title="Commands must be louder than this line" style="position: absolute; top: 0; bottom: 0; width: 2px; left: 0; background: var(--bs-danger); display: none"></div>
-                        </div>
-                        <button id="mic_monitor_button" type="button" class="btn btn-sm btn-outline-secondary" title="Hear the robot's microphone in this browser" aria-label="Hear the robot's microphone" aria-pressed="false">
-                            <i class="fa-solid fa-headphones" aria-hidden="true"></i> Hear mic
-                        </button>
-                    </div>
-
-                    <div id="voice_transcript" class="voice-transcript" aria-live="polite">
-                        <p class="text-body-secondary mb-0">Press Listen and give a command, or say "Hello Hiwonder" at any time to start listening.</p>
-                    </div>
-
-                    <!-- Type a command instead of saying it: it goes to the same language model as speech -->
-                    <form id="type_command_form" class="voice-stack" autocomplete="off">
-                        <div class="input-group">
-                            <input id="type_command_input" type="text" class="form-control" maxlength="500"
-                                   placeholder="Type a command, e.g. what can you see?" aria-label="Type a command">
-                            <button id="type_command_button" type="submit" class="btn btn-primary" title="Send to the robot's language model">
-                                <i class="fa-solid fa-paper-plane" aria-hidden="true"></i> Send
-                            </button>
-                        </div>
-                        <div class="form-check small mb-0">
-                            <input id="type_command_speak" class="form-check-input" type="checkbox" checked>
-                            <label class="form-check-label" for="type_command_speak">Say the reply out loud</label>
-                        </div>
-                    </form>
-                    <p id="voice_backends" class="voice-note"></p>
-
-                    <!-- Brain: the language model that understands what is said, its API key, and the speech engines -->
-                    <details id="brain_settings" class="picture-settings voice-details">
-                        <summary>Brain</summary>
-                        <div class="voice-stack">
-                            <form id="llm_form" class="voice-stack" autocomplete="off">
-                                <div>
-                                    <label for="llm_provider" class="form-label small mb-1">Language model</label>
-                                    <select id="llm_provider" class="form-select form-select-sm"></select>
-                                </div>
-                                <div id="llm_model_row">
-                                    <label for="llm_model" class="form-label small mb-1">Model</label>
-                                    <input id="llm_model" type="text" class="form-control form-control-sm" list="llm_model_list" spellcheck="false">
-                                    <datalist id="llm_model_list"></datalist>
-                                </div>
-                                <div id="llm_key_row">
-                                    <label for="llm_api_key" class="form-label small mb-1 d-flex">API key
-                                        <a id="llm_key_link" class="ms-auto small" href="#" target="_blank" rel="noopener">get a key</a>
-                                    </label>
-                                    <div class="input-group input-group-sm">
-                                        <input id="llm_api_key" type="password" class="form-control" autocomplete="new-password" spellcheck="false" aria-label="API key">
-                                        <button id="llm_clear_key" type="button" class="btn btn-outline-secondary" title="Remove the saved key">
-                                            <i class="fa-solid fa-trash-can" aria-hidden="true"></i>
-                                        </button>
-                                    </div>
-                                </div>
-                                <div class="d-flex gap-2">
-                                    <button id="llm_save" type="submit" class="btn btn-sm btn-primary">
-                                        <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save
-                                    </button>
-                                    <button id="llm_test" type="button" class="btn btn-sm btn-outline-primary">
-                                        <i class="fa-solid fa-vial" aria-hidden="true"></i> Test
-                                    </button>
-                                </div>
-                            </form>
-                            <p id="llm_note" class="voice-note" aria-live="polite"></p>
-                            <div>
-                                <label for="stt_engine" class="form-label small mb-1">Speech to text</label>
-                                <select id="stt_engine" class="form-select form-select-sm"></select>
-                            </div>
-                            <div>
-                                <label for="voice_engine" class="form-label small mb-1">Speak with</label>
-                                <select id="voice_engine" class="form-select form-select-sm"></select>
-                            </div>
-                            <div class="form-check form-switch mb-0">
-                                <input id="stop_word_switch" class="form-check-input" type="checkbox" role="switch">
-                                <label class="form-check-label small" for="stop_word_switch">Hear "stop" without "Hello Hiwonder" (while the robot is busy)</label>
-                            </div>
-                        </div>
-                    </details>
-
-                    <!-- Voice and volume: pick a Piper voice, try it out with a test phrase, and set the speaker volume -->
-                    <details id="voice_volume_settings" class="picture-settings voice-details">
-                        <summary>Voice and volume</summary>
-                        <div class="voice-stack">
-                            <div>
-                                <label for="piper_voice_select" class="form-label small mb-1">Piper voice</label>
-                                <select id="piper_voice_select" class="form-select form-select-sm" aria-label="Piper voice">
-                                    <option value="">loading...</option>
-                                </select>
-                            </div>
-                            <form id="test_phrase_form" class="input-group input-group-sm">
-                                <input id="test_phrase_input" type="text" class="form-control" maxlength="300"
-                                       value="Hello, I am your robot. How do I sound?" aria-label="Test phrase">
-                                <button id="test_phrase_button" type="submit" class="btn btn-outline-primary" title="Say the test phrase with this voice">
-                                    <i class="fa-solid fa-volume-high" aria-hidden="true"></i> Say
-                                </button>
-                            </form>
-                            <div>
-                                <label for="volume_slider" class="form-label small mb-1 d-flex">
-                                    <span>Speaker volume</span><span id="volume_value" class="ms-auto text-body-secondary">-</span>
-                                </label>
-                                <div class="d-flex align-items-center gap-2">
-                                    <i class="fa-solid fa-volume-low text-body-secondary" aria-hidden="true"></i>
-                                    <input id="volume_slider" type="range" class="form-range" min="0" max="100" step="5" value="50">
-                                    <i class="fa-solid fa-volume-high text-body-secondary" aria-hidden="true"></i>
-                                </div>
-                            </div>
-                            <p id="voice_settings_note" class="voice-note"></p>
-                        </div>
-                    </details>
-                </div>
-            </div>
+            {% include "parts/detection_data_card.html" %}
         </div>
     </div>
 
@@ -478,5 +153,6 @@
 {% endblock %}
 {% block scripts %}
     <script> robot_loaded = {{robot_loaded}}; </script>
+    <script src="/static/js/robot_common.js"></script>
     <script src="/static/js/dashboard.js"></script>
 {% endblock %}

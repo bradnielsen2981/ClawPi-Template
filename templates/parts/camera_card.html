@@ -1,0 +1,28 @@
+{# Shared by dashboard.html and config.html. The tilt, pan (hold down) and centre buttons sit in the header, with a
+   button that saves the picture (as shown, with detections drawn) in static/photos. #}
+<!-- Camera view -->
+<div class="card">
+    <div class="card-header d-flex align-items-center flex-wrap gap-2">
+        <h2 class="card-title"><i class="fa-solid fa-video"></i> Camera</h2>
+        <div class="ms-auto d-flex align-items-center gap-2">
+            <div class="btn-group btn-group-sm" role="group" aria-label="Camera tilt">
+                <button type="button" class="btn btn-outline-secondary hold-btn" data-action="camera_up" title="Tilt the camera up (hold)" aria-label="Tilt the camera up (hold down)"><i class="fa-solid fa-chevron-up"></i></button>
+                <button type="button" class="btn btn-outline-secondary hold-btn" data-action="camera_down" title="Tilt the camera down (hold)" aria-label="Tilt the camera down (hold down)"><i class="fa-solid fa-chevron-down"></i></button>
+            </div>
+            <div class="btn-group btn-group-sm" role="group" aria-label="Camera pan">
+                <button type="button" class="btn btn-outline-secondary hold-btn" data-action="camera_left" title="Pan the camera left (hold)" aria-label="Pan the camera left (hold down)"><i class="fa-solid fa-chevron-left"></i></button>
+                <button type="button" class="btn btn-outline-secondary hold-btn" data-action="camera_right" title="Pan the camera right (hold)" aria-label="Pan the camera right (hold down)"><i class="fa-solid fa-chevron-right"></i></button>
+            </div>
+            <button id="camera_centre_button" type="button" class="btn btn-sm btn-outline-secondary" title="Point the camera straight ahead" aria-label="Point the camera straight ahead">
+                <i class="fa-solid fa-crosshairs"></i> Centre
+            </button>
+            <button id="save_photo_button" type="button" class="btn btn-sm btn-outline-secondary" title="Save a picture" aria-label="Save a picture from the camera">
+                <i class="fa-solid fa-camera" aria-hidden="true"></i>
+            </button>
+            <a id="photo_link" class="small" href="#" target="_blank" rel="noopener" hidden>saved</a>
+        </div>
+    </div>
+    <div class="card-body">
+        <div id="videofeed" class="video-frame"> </div>
+    </div>
+</div>

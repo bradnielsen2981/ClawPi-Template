@@ -22,6 +22,8 @@ class LineDetector(Detector):
         self.find_line = True        # Look for the line to follow (angle, offset, points) and long straight lines
         # Straight line segments (Hough transform) anywhere in the picture
         self.min_segment = 0.2       # Shortest segment kept, as a fraction of the frame's smaller side
+        self.max_segment = 2.0       # Longest segment kept, same units (2.0 = no limit: the 640x480 diagonal is 1.67)
+        self.max_segments = 10       # Most straight lines reported, longest first (0 = no limit)
         self.segment_gap = 6         # Largest gap in pixels bridged within one segment (bigger joins up textures)
         self.segment_votes = 60      # Hough votes a segment needs (higher = fewer, stronger lines)
         self.find_crossing = True    # Look for crossing lines (intersections)
@@ -69,7 +71,8 @@ class LineDetector(Detector):
             result.update({k: v for k, v in self._follow.items() if k != 'time'})
             times.append(self._follow['time'])
         if self._segments and self.find_line:
-            result['segments'] = [list(s) for s, _ in sorted(self._segments, key=lambda i: -math.hypot(i[0][2] - i[0][0], i[0][3] - i[0][1]))]
+            segments = [list(s) for s, _ in sorted(self._segments, key=lambda i: -math.hypot(i[0][2] - i[0][0], i[0][3] - i[0][1]))]
+            result['segments'] = segments[:self.max_segments] if self.max_segments else segments
         if self._intersections and self.find_crossing:
             (x, y), lines, t = self._intersections[0]
             result['intersections'] = [list(p) for p, _, _ in self._intersections]
@@ -194,12 +197,16 @@ class LineDetector(Detector):
                                 minLineLength=int(self.min_segment * min(w, h)), maxLineGap=self.segment_gap)
         if found is None:
             return []
-        segments = sorted((tuple(int(v) for v in s[0]) for s in found),
+        longest = self.max_segment * min(w, h)
+        segments = sorted((tuple(int(v) for v in s[0]) for s in found
+                           if math.hypot(s[0][2] - s[0][0], s[0][3] - s[0][1]) <= longest),
                           key=lambda s: -math.hypot(s[2] - s[0], s[3] - s[1]))
         kept = []
         for s in segments:
             if not any(self._same_line(s, k) for k in kept):
                 kept.append(s)
+                if self.max_segments and len(kept) >= self.max_segments:
+                    break
         return [list(s) for s in kept]
 
     @staticmethod

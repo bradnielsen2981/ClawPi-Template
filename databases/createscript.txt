@@ -20,3 +20,20 @@ CREATE TABLE messages (
 
 INSERT INTO users (email, firstname, lastname, password, permission) values
 ('admin@admin', 'Peter', 'Whitehouse', 'admin', 'admin');
+
+-- Robot settings, shown and changed on the Configure Robot page (/config). interfaces/configinterface.py makes this
+-- table and fills it from its DEFAULTS list when the app starts, so running this by hand is optional.
+CREATE TABLE config (
+   key           TEXT PRIMARY KEY NOT NULL,          -- '<owner>.<name>', e.g. 'camera.gamma', 'detect_face.confidence_level'
+   type          TEXT NOT NULL CHECK (type IN ('interface','detector','general')),
+   datatype      TEXT NOT NULL DEFAULT 'float' CHECK (datatype IN ('int','float','bool','text','choice')),
+   value         TEXT NULL,                           -- stored as text, converted using datatype
+   default_value TEXT NULL,
+   min           REAL NULL,                           -- NULL = no limit
+   max           REAL NULL,
+   step          REAL NULL,                           -- slider step
+   choices       TEXT NULL,                           -- datatype 'choice': JSON list of the allowed values
+   label         TEXT NOT NULL,
+   description   TEXT NULL,
+   updated       DATE DEFAULT (datetime('now','localtime'))
+);

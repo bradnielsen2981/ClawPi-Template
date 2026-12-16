@@ -1,0 +1,13 @@
+{# Shared by dashboard.html and config.html #}
+{# Shown if the robot shuts itself down, e.g. because a routine crashed #}
+<div id="shutdown_alert" class="alert alert-danger d-flex gap-2" role="alert" style="display:none !important">
+    <i class="fa-solid fa-triangle-exclamation mt-1"></i>
+    <div><strong>The robot shut itself down.</strong> <span id="shutdown_reason"></span> Load the robot to start again.</div>
+</div>
+
+{# Shown while the motor/servo board isn't reporting (its ROS node has stopped): driving and servos won't work #}
+<div id="board_offline_alert" class="alert alert-warning d-flex gap-2" role="alert" style="display:none !important">
+    <i class="fa-solid fa-plug-circle-exclamation mt-1"></i>
+    <div><strong>Motor board offline.</strong> The wheels, claw and camera servos won't respond. It should restart
+        by itself in a few seconds; if not, reboot the robot.</div>
+</div>

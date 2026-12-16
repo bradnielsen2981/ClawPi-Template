@@ -32,13 +32,15 @@
 <body class="d-flex flex-column min-vh-100">
 
   <!-- NAVIGATION -->
-  {% set nav_links = [
-      ('/', 'Login', 'fa-right-to-bracket'),
-      ('/registration', 'Registration', 'fa-user-plus'),
-      ('/dashboard', 'Dashboard', 'fa-gauge-high'),
-      ('/history', 'History', 'fa-clock-rotate-left'),
-      ('/admin', 'Admin', 'fa-user-shield'),
-  ] %}
+  {# Dashboard and History only show once someone has logged in #}
+  {% set nav_links = [('/', 'Login', 'fa-right-to-bracket')] %}
+  {% if 'userid' in session %}
+  {% set nav_links = nav_links + [('/dashboard', 'Dashboard', 'fa-gauge-high'),
+                                  ('/history', 'History', 'fa-clock-rotate-left')] %}
+  {% endif %}
+  {% if session.get('permission') == 'admin' %}{# Admin only once an admin has logged in #}
+  {% set nav_links = nav_links + [('/admin', 'Admin', 'fa-user-shield')] %}
+  {% endif %}
   <nav class="navbar navbar-expand-lg app-navbar sticky-top" data-bs-theme="dark">
     <div class="container-xl">
       <a class="navbar-brand d-flex align-items-center gap-2" href="/">

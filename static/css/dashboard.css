@@ -91,9 +91,35 @@
     background: var(--bs-tertiary-bg);
 }
 
-/* Camera card: exposure settings under the picture */
+/* Picture and Frame Rate card (config page), and the collapsible groups in the settings cards */
 .picture-settings summary { cursor: pointer; font-size: 0.9rem; color: var(--bs-secondary-color); }
 .picture-settings .form-range { margin-bottom: 0.4rem; }
+
+/* Settings cards on the config page (rows of the config table). Same spacing scale as the voice agent card. */
+.config-stack { display: flex; flex-direction: column; gap: 0.75rem; }
+.config-stack > * { margin-top: 0; margin-bottom: 0; }
+.config-group + .config-group { margin-top: 0.75rem; }
+/* A box around related detector groups (People) */
+.config-section {
+    margin-top: 0.75rem;
+    padding: 0.75rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--app-radius-sm);
+}
+.config-section > .control-heading { display: block; margin-bottom: 0.5rem; }
+.config-group[open] > summary { margin-bottom: 0.75rem; }
+/* Config page: the collapsible sections (Line, Colour, Brain...) and the settings in them at full size */
+#config_page .picture-settings summary, #config_page .raw-data summary { font-size: 1rem; }
+#config_page .picture-settings summary:hover, #config_page .raw-data summary:hover { color: #fff; }
+#config_page .config-setting label, #config_page .picture-settings .small,
+#config_page .picture-settings .form-label { font-size: 1rem; }
+#config_page .config-help { font-size: 0.9rem; }
+.config-setting label { margin-bottom: 0.25rem; }
+.config-setting .form-range { margin-bottom: 0; }
+.config-value { font-variant-numeric: tabular-nums; }
+.config-help { font-size: 0.8rem; color: var(--bs-secondary-color); margin: 0.15rem 0 0; }
+.config-note { font-size: 0.875rem; color: var(--bs-danger-text-emphasis); margin: 0.75rem 0 0; }
+.config-note:empty { display: none; }
 
 /* Voice agent card: one spacing scale. Blocks and fields are 0.75rem apart; labels sit 0.25rem above their control
    (Bootstrap's mb-1). Notes with no text yet are hidden, so they don't leave an extra gap. */

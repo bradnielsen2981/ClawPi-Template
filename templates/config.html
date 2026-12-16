@@ -1,0 +1,160 @@
+{% extends "layout.html" %}
+{% block styles %}
+    <link rel="stylesheet" href="/static/css/dashboard.css">
+{% endblock %}
+{% block content %}
+{# The Configure Robot page: the Dashboard without the driving controls, plus the settings saved in the database's
+   config table (interfaces/configinterface.py). Admin users only. #}
+
+{# One setting from the config table: a slider, switch, dropdown or text box. static/js/config.js sends changes. #}
+{% macro setting_control(s) %}
+<div class="config-setting" data-key="{{ s.key }}" data-datatype="{{ s.datatype }}">
+    {% set id = 'cfg_' ~ s.key | replace('.', '_') %}
+    {% if s.datatype == 'bool' %}
+    <div class="d-flex align-items-center gap-2">
+        <div class="form-check form-switch mb-0">
+            <input id="{{ id }}" class="form-check-input config-input" type="checkbox" role="switch" {% if s.value %}checked{% endif %}>
+            <label class="form-check-label small" for="{{ id }}">{{ s.label }}</label>
+        </div>
+    {% else %}
+    <label for="{{ id }}" class="small d-flex align-items-center gap-2">
+        <span>{{ s.label }}</span>
+        <span class="config-value ms-auto text-body-secondary">{{ s.value if s.value is not none else '-' }}</span>
+    </label>
+    <div class="d-flex align-items-center gap-2">
+        {% if s.datatype in ('int', 'float') and s.min is not none and s.max is not none %}
+        <input id="{{ id }}" type="range" class="form-range config-input" min="{{ s.min }}" max="{{ s.max }}"
+               step="{{ s.step or (1 if s.datatype == 'int' else 0.01) }}" value="{{ s.value if s.value is not none else s.default_value }}">
+        {% elif s.datatype == 'choice' %}
+        <select id="{{ id }}" class="form-select form-select-sm config-input">
+            {% for choice in s.choices or [] %}
+            <option value="{{ choice }}" {% if choice == s.value %}selected{% endif %}>{{ choice }}</option>
+            {% endfor %}
+        </select>
+        {% else %}
+        <input id="{{ id }}" type="{{ 'number' if s.datatype in ('int', 'float') else 'text' }}" class="form-control form-control-sm config-input"
+               value="{{ s.value if s.value is not none else '' }}" {% if s.step %}step="{{ s.step }}"{% endif %}
+               {% if s.min is not none %}min="{{ s.min }}"{% endif %} {% if s.max is not none %}max="{{ s.max }}"{% endif %} maxlength="200">
+        {% endif %}
+    {% endif %}
+        <button type="button" class="btn btn-sm btn-link text-body-secondary p-0 config-reset" title="Back to the default ({{ s.default_value }})"
+                aria-label="Reset {{ s.label }} to its default">
+            <i class="fa-solid fa-rotate-left" aria-hidden="true"></i>
+        </button>
+    </div>
+    {% if s.description %}<p class="config-help">{{ s.description }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+<div class="page-header flex-wrap" id="banner">
+    <span class="page-icon"><i class="fa-solid fa-sliders"></i></span>
+    <div>
+        <h1>Configure Robot</h1>
+        <p>Camera picture, voice agent and detector settings. Changes are saved straight away.</p>
+    </div>
+    <div class="ms-auto d-flex align-items-center gap-2">
+        <div id="loader" class="loader"></div>
+        <button id="load_robot_button" type="button" title="Start the robot" aria-label="Load the robot" class="btn btn-success" {% if robot_loaded %}style="display:none"{% endif %}>
+            <i class="fa-solid fa-play"></i> Load Robot
+        </button>
+        <button id="shutdown_robot_button" type="button" title="Stop the robot and turn off its camera" aria-label="Shut down the robot" class="btn btn-outline-danger" {% if not robot_loaded %}style="display:none"{% endif %}>
+            <i class="fa-solid fa-power-off"></i> Shutdown Robot
+        </button>
+        <a href="/dashboard" title="Back to the Dashboard" aria-label="Back to the Dashboard" class="btn btn-outline-info">
+            <i class="fa-solid fa-gauge-high"></i> Back to Dashboard
+        </a>
+    </div>
+</div>
+
+{% include "parts/robot_alerts.html" %}
+
+<div id="config_page" class="row g-4">
+
+    <!-- FIRST COLUMN (2/3): camera, camera and detection buttons, picture and voice agent -->
+    <div class="col-lg-8 d-flex flex-column gap-4">
+
+        {# The camera, cards and controls stay hidden until the robot has finished loading #}
+        <div id="dashboard" class="d-flex flex-column gap-4" {% if not robot_loaded %}style="display:none"{% endif %}>
+
+            {% include "parts/camera_card.html" %}
+
+            <div id="robot_buttons" class="d-flex flex-column gap-4">
+                {% include "parts/robot_controls.html" %}
+            </div>
+
+            {% include "parts/picture_card.html" %}
+
+            {% include "parts/voice_card.html" %}
+        </div>
+    </div>
+
+    <!-- SECOND COLUMN (1/3): detection data and the settings from the config table -->
+    <div class="col-lg-4 d-flex flex-column gap-4">
+
+        <div class="robot-only" {% if not robot_loaded %}style="display:none"{% endif %}>
+            {% include "parts/detection_data_card.html" %}
+        </div>
+
+        <!-- Detector settings: one group per detector. A group opens when its detector is turned on. -->
+        <div id="detector_settings_card" class="card">
+            <div class="card-header d-flex align-items-center gap-2">
+                <h2 class="card-title"><i class="fa-solid fa-eye"></i> Detector Settings</h2>
+                <button type="button" class="btn btn-sm btn-outline-secondary ms-auto config-reset-all" data-type="detector"
+                        title="Put every detector setting back to its default">
+                    <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Defaults
+                </button>
+            </div>
+            <div class="card-body">
+                {# One collapsible group per detector #}
+                {% macro detector_group(prefix, title, icon, open=false) %}
+                {% set ns = namespace(rows=[]) %}
+                {% for s in settings.detector if s.key.startswith(prefix ~ '.') %}{% set ns.rows = ns.rows + [s] %}{% endfor %}
+                {% if ns.rows %}
+                <details class="config-group picture-settings" data-detector="{{ prefix }}" {% if open %}open{% endif %}>
+                    <summary><i class="fa-solid {{ icon }} fa-fw" aria-hidden="true"></i> {{ title }}
+                        <span class="badge text-bg-success config-running" hidden>on</span></summary>
+                    <div class="config-stack">
+                        {% for s in ns.rows %}{{ setting_control(s) }}{% endfor %}
+                    </div>
+                </details>
+                {% endif %}
+                {% endmacro %}
+
+                {{ detector_group('detection', 'All detectors', 'fa-eye', open=true) }}
+                {{ detector_group('detect_line', 'Line', 'fa-route') }}
+                {{ detector_group('detect_colour', 'Colour', 'fa-palette') }}
+                {{ detector_group('detect_object', 'Object', 'fa-cube') }}
+
+                <!-- People: the MediaPipe detectors behind the Detect People menu (one runs at a time) -->
+                <div class="config-section">
+                    <span class="control-heading"><i class="fa-solid fa-person" aria-hidden="true"></i> People
+                        <small class="fw-normal text-body-secondary">(one at a time)</small></span>
+                    {{ detector_group('detect_face', 'Face', 'fa-face-smile') }}
+                    {{ detector_group('detect_hand', 'Hand', 'fa-hand') }}
+                    {{ detector_group('detect_pose', 'Pose', 'fa-person-walking') }}
+                    {{ detector_group('detect_expression', 'Expression', 'fa-face-grin') }}
+                </div>
+                <p id="detector_settings_note" class="config-note" aria-live="polite"></p>
+            </div>
+        </div>
+
+        <!-- General settings -->
+        <div id="general_settings_card" class="card">
+            <div class="card-header d-flex align-items-center gap-2">
+                <h2 class="card-title"><i class="fa-solid fa-gear"></i> General Settings</h2>
+            </div>
+            <div class="card-body config-stack">
+                {% for s in settings.general %}{{ setting_control(s) }}{% endfor %}
+                <p id="general_settings_note" class="config-note" aria-live="polite"></p>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}
+    <script> robot_loaded = {{robot_loaded}}; </script>
+    <script src="/static/js/robot_common.js"></script>
+    <script src="/static/js/camera_settings.js"></script>
+    <script src="/static/js/voice_card.js"></script>
+    <script src="/static/js/config.js"></script>
+{% endblock %}

@@ -129,12 +129,16 @@ class RobotInterface(ClawPi):
         self._hold_quit = threading.Event()
         self.camera_pan, self.camera_tilt = 0, 0
         self.logger = get_logger('Robot') # logs/robot.log
+        # Saved settings (interfaces/configinterface.py). Robot sets self.CONFIG before calling this; without one
+        # every interface keeps its built-in defaults.
+        self.CONFIG = getattr(self, 'CONFIG', None)
+        robot_name = self.CONFIG.get('general.robot_name', 'Wally') if self.CONFIG else 'Wally'
 
         # Speaker, music and voice commands through the WonderEcho Pro (see voiceagentinterface.py).
         # Saying "Hello Hiwonder" turns listening on (the dashboard's Listen button does the same).
         try:
             from voiceagentinterface import VoiceAgentInterface
-            self.SOUND = VoiceAgentInterface(robot=self, name='Wally')
+            self.SOUND = VoiceAgentInterface(robot=self, name=robot_name)
             self.SOUND.start_wake_word_watch()
         except Exception as e:
             self.logger.error(f"Voice agent failed to start, sound is off: {e}")
@@ -167,7 +171,47 @@ class RobotInterface(ClawPi):
         # Let the voice agent start this robot's tasks and routines (see TASKS and ROUTINES)
         if hasattr(self.SOUND, 'add_robot_commands'):
             self.SOUND.add_robot_commands(self)
+
+        # Apply the saved settings, then keep applying them as they change on the config page
+        if self.CONFIG is not None:
+            self.apply_config(self.CONFIG.get_prefix(''))
+            self.CONFIG.on_change(self.apply_config)
         return
+
+    #---SAVED SETTINGS (the config table)--------------------------------------------------
+    def apply_config(self, changes):
+        """
+        Applies settings from the config table to the camera, detectors and voice agent. Called with every setting
+        when the robot starts, then with each change made on the config page (CONFIG.on_change).
+
+        Args:
+            changes (dict): key -> value, e.g. {'camera.gamma': 200, 'detect_face.confidence_level': 0.6}.
+        """
+        if self.is_shutdown:
+            return
+        config = self.CONFIG
+        if any(key.startswith('camera.') for key in changes):
+            # All four together, so exposure is only sent when auto exposure is off
+            camera = config.get_prefix('camera.')
+            self.CAMERA.set_camera_settings(**{key[len('camera.'):]: value for key, value in camera.items()})
+        detector_settings = {k: v for k, v in changes.items() if k.startswith('detect')}
+        if detector_settings:
+            self.CAMERA.apply_detector_settings(detector_settings)
+        sound = self.SOUND
+        if 'voice.volume' in changes and hasattr(sound, 'get_volume'):
+            if config.is_set('voice.volume'):
+                sound.set_volume(changes['voice.volume'])
+            else: # first start: remember the speaker's own volume instead of changing it
+                volume = sound.get_volume()
+                if volume is not None:
+                    config.set('voice.volume', volume, notify=False)
+        if 'voice.piper_voice' in changes and hasattr(sound, 'set_piper_voice'):
+            if not sound.set_piper_voice(changes['voice.piper_voice'], save=False):
+                self.logger.warning(f"Piper voice {changes['voice.piper_voice']!r} is not installed")
+        if 'voice.min_command_level' in changes and hasattr(sound, 'min_command_level'):
+            sound.min_command_level = changes['voice.min_command_level']
+        if 'general.robot_name' in changes and hasattr(sound, 'name'):
+            sound.name = changes['general.robot_name']
 
     @property
     def LIDAR(self):
@@ -595,6 +639,8 @@ class RobotInterface(ClawPi):
             self.task = None
             self.routine = "Shutdown"
         self.logger.info("Shutting down")
+        if self.CONFIG is not None:
+            self.CONFIG.remove_listener(self.apply_config) # setting changes no longer go to this robot
         self.cancel_motion() # any manoeuvre ends within one step
         # Behaviours first, before anything they use is stopped. Wait for each one properly.
         for name in list(self.behaviours):
