@@ -115,6 +115,11 @@
 #config_page .picture-settings .form-label { font-size: 1rem; }
 #config_page .config-help { font-size: 0.9rem; }
 .config-setting label { margin-bottom: 0.25rem; }
+/* Colour Calibration card: click the camera picture (or the preview) to pick a colour */
+.lab-pick-target.picking, .lab-pick-target.picking .videofeed { cursor: crosshair; }
+#maskframe::before { content: "Preview off"; }
+.lab-channel .form-range { display: block; margin-bottom: 0; }
+
 .config-setting .form-range { margin-bottom: 0; }
 .config-value { font-variant-numeric: tabular-nums; }
 .config-help { font-size: 0.8rem; color: var(--bs-secondary-color); margin: 0.15rem 0 0; }

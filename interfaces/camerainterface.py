@@ -39,10 +39,8 @@ CAMERA_FAST = {'auto_exposure': False, 'exposure_ms': 20, 'gamma': 200, 'brightn
 # never arrive on a best-effort (sensor data) subscription).
 CAMERA_QOS = 1
 
-# Hiwonder's colour calibration (edit with their lab_tool). 'Mono' is the table for a normal (USB) camera,
-# 'Stereo' the one for the ascamera depth camera.
-LAB_CONFIG_PATH = '/home/ubuntu/software/lab_tool/lab_config.yaml'
-LAB_CAMERA_TYPE = 'Mono'
+# Hiwonder's colour calibration (edit it on the config page's Colour Calibration card, or with their lab_tool)
+from labcolourinterface import LAB_CONFIG_PATH, LAB_CAMERA_TYPE, load_lab_colours
 
 # Default folder for saved pictures (<project>/static/photos)
 PHOTO_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'static', 'photos')
@@ -144,9 +142,10 @@ class CameraInterface():
         self._jpeg_key = None
 
         # Load the colours for detection
+        # name -> {'min': [L, a, b], 'max': [L, a, b]}. Always replaced as a whole (never changed in place), so a
+        # detector that has just read it never sees a colour half changed (see the Colour Calibration card)
         try:
-            with open(LAB_CONFIG_PATH, 'r', encoding='utf-8') as f:
-                self.lab_colours = yaml.safe_load(f)['lab'][LAB_CAMERA_TYPE]
+            self.lab_colours = load_lab_colours()
         except Exception as e:
             self.logger.error(f"Could not load lab colours from {LAB_CONFIG_PATH}, colour and line detection will find nothing: {e}")
             self.lab_colours = {}
@@ -435,9 +434,10 @@ class CameraInterface():
         Returns:
             tuple: (frame, data_dictionary) containing detection success, area, bounding rect and timestamp.
         """
-        self.lab_colours['_custom'] = {'min': list(minC), 'max': list(maxC)}
+        # The table is replaced, never changed in place (the Colour Calibration card may replace it at any time)
+        self.lab_colours = dict(self.lab_colours, _custom={'min': list(minC), 'max': list(maxC)})
         data = self.detect_colours(frame, ['_custom'])['_custom']
-        del self.lab_colours['_custom']
+        self.lab_colours = {name: r for name, r in self.lab_colours.items() if name != '_custom'}
         return frame, data
 
     def get_distance_at(self, x, y, radius=5, depth=None):

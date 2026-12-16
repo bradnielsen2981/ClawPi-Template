@@ -1,0 +1,75 @@
+{# Colour Calibration, on the Configure Robot page (static/js/colour_calibration.js, interfaces/labcolourinterface.py).
+   Changes the LAB ranges the camera uses straight away; Save writes them to Hiwonder's lab_config.yaml. #}
+<div id="colour_card" class="card">
+    <div class="card-header d-flex align-items-center gap-2">
+        <h2 class="card-title"><i class="fa-solid fa-eye-dropper"></i> Colour Calibration</h2>
+        <span id="lab_unsaved" class="badge text-bg-warning ms-auto" hidden title="The camera is using colours that are not saved yet">unsaved</span>
+    </div>
+    <div class="card-body">
+        <div class="row g-3">
+            <!-- What the colour detector sees for the chosen colour -->
+            <div class="col-md-6 config-stack">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <select id="lab_colour_select" class="form-select form-select-sm w-auto flex-grow-1" aria-label="Colour to calibrate"></select>
+                    <button id="lab_delete_button" type="button" class="btn btn-sm btn-outline-danger" title="Delete this colour">
+                        <i class="fa-solid fa-trash" aria-hidden="true"></i>
+                    </button>
+                </div>
+                <form id="lab_add_form" class="input-group input-group-sm" autocomplete="off">
+                    <input id="lab_add_name" type="text" class="form-control" maxlength="20" placeholder="new colour, e.g. orange"
+                           pattern="[a-z][a-z0-9_]*" title="lower case letters, digits and _" aria-label="New colour name">
+                    <button type="submit" class="btn btn-outline-primary"><i class="fa-solid fa-plus" aria-hidden="true"></i> Add</button>
+                </form>
+                <div class="btn-group btn-group-sm" role="group" aria-label="Preview">
+                    <input type="radio" class="btn-check" name="lab_view" id="lab_view_mask" value="mask" checked>
+                    <label class="btn btn-outline-secondary" for="lab_view_mask">Mask</label>
+                    <input type="radio" class="btn-check" name="lab_view" id="lab_view_picture" value="picture">
+                    <label class="btn btn-outline-secondary" for="lab_view_picture">Picture</label>
+                </div>
+                <div id="maskframe" class="video-frame lab-pick-target" title="White = counts as this colour"> </div>
+                <p class="config-help">White is what counts as the colour. Aim for the object white and everything else black.</p>
+            </div>
+
+            <!-- The range: pick it from the picture, then fine tune it -->
+            <div class="col-md-6 config-stack">
+                <div>
+                    <div class="form-check form-switch mb-1">
+                        <input id="lab_pick_switch" class="form-check-input" type="checkbox" role="switch" checked>
+                        <label class="form-check-label" for="lab_pick_switch">Click the camera picture to pick the colour</label>
+                    </div>
+                    <label for="lab_tolerance" class="d-flex">Tolerance<span id="lab_tolerance_value" class="ms-auto text-body-secondary">20</span></label>
+                    <input id="lab_tolerance" type="range" class="form-range" min="0" max="60" step="1" value="20">
+                    <p class="config-help">How much wider than the picked spot the range is. Lightness (L) is widened three times as much, for changes in lighting.</p>
+                </div>
+                {% for ch, label in [('l', 'L (dark to light)'), ('a', 'a (green to red)'), ('b', 'b (blue to yellow)')] %}
+                <div class="lab-channel">
+                    <span class="d-flex">{{ label }}<span id="lab_{{ ch }}_value" class="ms-auto text-body-secondary">-</span></span>
+                    <input id="lab_{{ ch }}_min" type="range" class="form-range lab-slider" min="0" max="255" step="1" value="0"
+                           data-channel="{{ loop.index0 }}" data-end="min" aria-label="{{ label }} minimum">
+                    <input id="lab_{{ ch }}_max" type="range" class="form-range lab-slider" min="0" max="255" step="1" value="255"
+                           data-channel="{{ loop.index0 }}" data-end="max" aria-label="{{ label }} maximum">
+                </div>
+                {% endfor %}
+                <div class="d-flex flex-wrap gap-2">
+                    <button id="lab_test_button" type="button" class="btn btn-sm btn-outline-primary" title="Turn on colour detection for this colour (see Detection Data)">
+                        <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> Test detection
+                    </button>
+                    <button id="lab_save_button" type="button" class="btn btn-sm btn-primary" title="Save every colour to lab_config.yaml (a backup of the old file is kept)">
+                        <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save
+                    </button>
+                    <button id="lab_undo_button" type="button" class="btn btn-sm btn-outline-secondary" title="Go back to the colours saved in the file">
+                        <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Undo changes
+                    </button>
+                </div>
+                <details class="picture-settings">
+                    <summary>Backups</summary>
+                    <div class="input-group input-group-sm mt-2">
+                        <select id="lab_backup_select" class="form-select" aria-label="Backup"></select>
+                        <button id="lab_backup_button" type="button" class="btn btn-outline-secondary" title="Use the colours from this backup (press Save to keep them)">Load</button>
+                    </div>
+                </details>
+                <p id="lab_note" class="config-help" aria-live="polite"></p>
+            </div>
+        </div>
+    </div>
+</div>
