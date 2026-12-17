@@ -105,6 +105,7 @@ async function load_voice_settings()
             }).join('');
         }
         if (reply.volume !== null && reply.volume !== undefined) { show_volume(reply.volume); }
+        if (typeof reply.min_command_level == 'number') { show_min_command(reply.min_command_level); }
         voice_settings_note.textContent = (reply.voices.length < 2)
             ? 'Add more voices with: python3 -m piper.download_voices --download-dir ~/.local/share/piper en_US-lessac-medium'
             : 'The robot speaks with this voice when "Speak with" is set to Piper.';
@@ -138,6 +139,22 @@ volume_slider.oninput = function () {
     volume_timer = setTimeout(async function () {
         var reply = await post('/set_volume', { volume: volume_slider.value });
         if (reply && typeof reply.volume == 'number') { show_volume(reply.volume); }
+    }, 150);
+};
+
+// Quietest command: speech quieter than this is ignored (the red line on the Mic bar)
+function show_min_command(level)
+{
+    min_command_slider.value = level;
+    min_command_value.textContent = level;
+}
+var min_command_timer = null;
+min_command_slider.oninput = function () {
+    min_command_value.textContent = min_command_slider.value;
+    clearTimeout(min_command_timer);
+    min_command_timer = setTimeout(async function () {
+        var reply = await post('/set_min_command_level', { level: min_command_slider.value });
+        if (reply && typeof reply.min_command_level == 'number') { show_min_command(reply.min_command_level); }
     }, 150);
 };
 

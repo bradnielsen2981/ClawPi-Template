@@ -54,10 +54,11 @@ SLEEP_PACKET = (0x02, 0x00)                # AA 55 02 00 FB: the chip went back 
 MIC_RATE = 16000                           # Microphone recording: 16 kHz, mono, 16 bit
 CHUNK = 480                                # Samples per microphone chunk (30 ms)
 # How loud a sentence must be to count as a command, so background chatter is ignored (same scale as chunk_level
-# and the dashboard's Mic bar, where 3000 fills it). Speech close to the robot is about 2000-5000; people talking
-# across the room are quieter. Every sentence's level is logged in logs/voice.log: set this between the two.
-# 0 accepts everything.
-MIN_COMMAND_LEVEL = 1500
+# and the Voice Agent card's Mic bar, where 1500 fills it). The WonderEcho mic is quiet even at full capture gain:
+# measured 2026-12-17, a quiet room is ~220 (max ~330) and normal speech near the robot ~600-1000.
+# Every sentence's level is logged in logs/voice.log: set this between the two. 0 accepts everything.
+MIN_COMMAND_LEVEL = 450
+SPEECH_START_LEVEL = 350  # recording starts above this, or twice the room's loudness if that is more
 
 # The chip's built-in command words (from Hiwonder's "Command Words and Response Protocol List").
 # Fill in names here as you find the codes (each one is printed when heard): {(0x01, 0x00): 'forward', ...}
@@ -355,6 +356,19 @@ def speech_level(audio):
         return chunk_level(audio)
     chunks = samples[:samples.size // CHUNK * CHUNK].reshape(-1, CHUNK)
     return float(np.percentile(np.sqrt(np.mean(chunks * chunks, axis=1)), 80))
+
+def boost_speech(samples, target=3000.0, max_gain=8.0):
+    """Turns quiet speech up (16 bit samples, bytes) so its loud parts are about target, without clipping, so speech to
+    text gets a clear signal from a quiet microphone. Never more than max_gain times, and never turned down."""
+    level = speech_level(samples)
+    audio = np.frombuffer(samples, dtype=np.int16).astype(np.float32)
+    if not audio.size or level <= 0:
+        return samples
+    peak = float(np.abs(audio).max())
+    gain = min(max_gain, target / level, 30000.0 / max(peak, 1.0))
+    if gain <= 1.05:
+        return samples
+    return np.clip(audio * gain, -32768, 32767).astype(np.int16).tobytes()
 
 def fix_misheard_numbers(text):
     """Speech to text often hears "two seconds" as "to seconds" or "too seconds": puts the "two" back."""
@@ -1206,6 +1220,7 @@ class VoiceAgentInterface():
             str: The words ('' if none, or no speech to text available).
         """
         samples = audio[44:] if audio.startswith(b'RIFF') else audio  # Skip a WAV header
+        samples = boost_speech(samples) # the WonderEcho mic is quiet even at full gain: normal speech is ~600-1000
         chosen = self.settings.get('speech_to_text', 'moonshine-small')
         order = {'openai': ['openai', 'moonshine-small', 'vosk'], 'moonshine-small': ['moonshine-small', 'vosk'],
                  'moonshine-tiny': ['moonshine-tiny', 'vosk'], 'vosk': ['vosk']}[chosen]
@@ -1341,7 +1356,7 @@ class VoiceAgentInterface():
         before = deque(maxlen=int(0.3 / chunk_time))  # Keeps the start of the first word
         if noise is None: # Learn how loud the room is from the first 0.3 s
             noise = float(np.median([chunk_level(mic.read()) for _ in range(10)]))
-        threshold = max(600.0, 2.5 * noise)
+        threshold = max(SPEECH_START_LEVEL, 2.0 * noise)
         recorded, quiet_time, started = [], 0.0, None
         for chunk in already_heard:
             before.append(chunk)
@@ -1578,7 +1593,7 @@ class VoiceAgentInterface():
                     if self.is_speaking() or self.is_playing():
                         continue
                     room = float(np.median(room_levels)) if room_levels else 0.0
-                    if level <= max(600.0, 2.5 * room):
+                    if level <= max(SPEECH_START_LEVEL, 2.0 * room):
                         room_levels.append(level)
                         continue
                     audio = self._record_sentence(mic, 0.5, noise=room, already_heard=list(recent))

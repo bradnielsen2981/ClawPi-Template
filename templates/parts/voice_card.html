@@ -122,6 +122,14 @@
                         <i class="fa-solid fa-volume-high text-body-secondary" aria-hidden="true"></i>
                     </div>
                 </div>
+                {# Speech quieter than this is ignored as background chatter: the red line on the Mic bar #}
+                <div>
+                    <label for="min_command_slider" class="form-label small mb-1 d-flex">
+                        <span>Quietest command (the red line on the Mic bar)</span><span id="min_command_value" class="ms-auto text-body-secondary">-</span>
+                    </label>
+                    <input id="min_command_slider" type="range" class="form-range" min="0" max="1500" step="50" value="450">
+                    <p class="voice-note mb-0">Quieter speech is ignored. Quiet room about 220, normal speech about 600-1000.</p>
+                </div>
                 <p id="voice_settings_note" class="voice-note"></p>
             </div>
         </details>

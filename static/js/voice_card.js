@@ -5,6 +5,7 @@
 //---VOICE AGENT CARD-----------------------------------------------------------------
 // The button turns listening on and off. Everything heard appears in the box as soon as it is understood,
 // with the robot's reply added underneath once it is ready.
+var MIC_BAR_FULL = 1500; // loudness that fills the Mic bar: normal speech near the robot is ~600-1000
 var voice_listening = false, voice_busy = false, voice_last_n = 0, voice_was_waiting = false;
 function show_voice_status(listening, state)
 {
@@ -107,11 +108,10 @@ async function poll_voice_status(with_backends)
         }
         show_voice_status(reply.listening, reply.state);
         if (!speaker_busy) { show_speaker(!!reply.speaker_on); }
-        // Loudness: about 3000 is ordinary speech close to the microphone
-        if (!mic_monitor) { voice_level.style.width = (reply.listening ? Math.min(100, reply.sound_level / 30) : 0) + '%'; }
+        if (!mic_monitor) { voice_level.style.width = (reply.listening ? Math.min(100, 100 * reply.sound_level / MIC_BAR_FULL) : 0) + '%'; }
         // The red line: speech quieter than this is ignored (the voice agent's min_command_level)
         voice_threshold.style.display = reply.min_command_level ? 'block' : 'none';
-        voice_threshold.style.left = Math.min(100, (reply.min_command_level || 0) / 30) + '%';
+        voice_threshold.style.left = Math.min(100, 100 * (reply.min_command_level || 0) / MIC_BAR_FULL) + '%';
         show_voice_transcript(reply.transcript);
         if (reply.backends) {
             var b = reply.backends;
@@ -156,7 +156,7 @@ function play_mic_samples(monitor, samples)
     var context = monitor.context, buffer = context.createBuffer(1, samples.length, MIC_RATE);
     var floats = buffer.getChannelData(0), sum = 0;
     for (var i = 0; i < samples.length; i++) { floats[i] = samples[i] / 32768; sum += samples[i] * samples[i]; }
-    voice_level.style.width = Math.min(100, Math.sqrt(sum / samples.length) / 30) + '%';
+    voice_level.style.width = Math.min(100, 100 * Math.sqrt(sum / samples.length) / MIC_BAR_FULL) + '%';
     var now = context.currentTime;
     if (monitor.next < now || monitor.next > now + MIC_MAX_LAG) { monitor.next = now + 0.05; }
     var source = context.createBufferSource();

@@ -142,7 +142,8 @@ def voice_settings():
     if not hasattr(voice, 'list_piper_voices'):
         return jsonify({'loaded':True, 'available':False})
     return jsonify({'loaded':True, 'available':True, 'voices':voice.list_piper_voices(),
-                    'voice':voice.get_piper_voice(), 'volume':voice.get_volume()})
+                    'voice':voice.get_piper_voice(), 'volume':voice.get_volume(),
+                    'min_command_level':getattr(voice, 'min_command_level', None)})
 
 @bp.route('/set_piper_voice', methods=['POST'])
 def set_piper_voice():
@@ -173,6 +174,21 @@ def say_test_phrase():
     robot.SOUND.stop_speaking() # a new test replaces one still being spoken
     robot.SOUND.say(text, voice='piper', force=True) # a test is heard even with the voice off
     return jsonify({'message':'speaking'})
+
+@bp.route('/set_min_command_level', methods=['POST'])
+def set_min_command_level():
+    refused = admin_only()
+    if refused:
+        return refused
+    robot = get_robot()
+    if not robot:
+        return jsonify({'message':'robot not loaded'})
+    try:
+        level = max(0, min(3000, int(float(request.form.get('level', '')))))
+    except ValueError:
+        return jsonify({'message':'level must be a number'})
+    CONFIG.set('voice.min_command_level', level) # saved, and the robot applies it (Robot.apply_config)
+    return jsonify({'message':'quietest command set', 'min_command_level':getattr(robot.SOUND, 'min_command_level', level)})
 
 @bp.route('/set_volume', methods=['POST'])
 def set_volume():

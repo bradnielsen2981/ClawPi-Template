@@ -45,8 +45,8 @@ DEFAULTS = [
     setting('voice.volume', 'interface', 'int', None, 'Speaker volume (%)', 0, 100, 5,
             description='Empty until first read from the speaker'),
     setting('voice.piper_voice', 'interface', 'text', 'en_US-ryan-medium', 'Piper voice'),
-    setting('voice.min_command_level', 'interface', 'int', 1500, 'Quietest command', 0, 5000, 100,
-            description='Speech quieter than this is ignored (background chatter). Close speech is about 2000-5000'),
+    setting('voice.min_command_level', 'interface', 'int', 450, 'Quietest command', 0, 3000, 50,
+            description='Speech quieter than this is ignored (background chatter). Quiet room ~220, normal speech ~600-1000'),
 
     # Detectors: '<detector>.<attribute>' is set straight onto CAMERA.detectors['<detector>']
     setting('detection.expire_time', 'detector', 'float', 1.0, 'Keep detections for (s)', 0, 5, 0.1,
