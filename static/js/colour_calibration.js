@@ -69,16 +69,54 @@ async function load_lab_colours()
     start_mask_stream();
 }
 
-// The preview is its own stream; a new address each time the colour or view changes
+//---CAMERA MASK----------------------------------------------------------------------
+// A black and white silhouette of what counts as the chosen colour. It fetches one picture at a time (/maskpicture)
+// rather than a video stream, so it never waits behind the camera streams for one of the browser's few connections
+// to the robot. It always shows the colour chosen now, and pauses while the page is in a background tab.
+var MASK_INTERVAL_MS = 150;
+var mask_loop_id = 0, mask_loop_count = 0, mask_url = null; // mask_loop_id: the loop running now (0 = none)
 function start_mask_stream()
 {
-    var view = document.querySelector('input[name="lab_view"]:checked').value;
-    maskframe.innerHTML = lab_colour()
-        ? '<img src="/maskfeed?colour=' + encodeURIComponent(lab_colour()) + '&view=' + view + '&t=' + Date.now() +
-          '" class="videofeed" alt="What the detector sees for this colour">'
-        : ' ';
+    if (!lab_colour()) { stop_mask_stream(); return; }
+    if (mask_loop_id) { return; } // already running: it picks up the new colour by itself
+    mask_loop(++mask_loop_count);
 }
-function stop_mask_stream() { maskframe.innerHTML = ' '; }
+async function mask_loop(id)
+{
+    mask_loop_id = id;
+    while (mask_loop_id == id && robot_loaded == 1 && lab_colour()) {
+        if (!document.hidden) {
+            try {
+                var colour = lab_colour();
+                var response = await fetch('/maskpicture?colour=' + encodeURIComponent(colour) + '&t=' + Date.now());
+                if (mask_loop_id != id) { break; }
+                if (response.status == 200) { show_mask(await response.blob(), Number(response.headers.get('X-Match')), colour); }
+            } catch (error) { }
+        }
+        await new Promise(function (resolve) { setTimeout(resolve, MASK_INTERVAL_MS); });
+    }
+    if (mask_loop_id == id) { mask_loop_id = 0; }
+}
+function show_mask(blob, matched, colour)
+{
+    var img = maskframe.querySelector('img');
+    if (!img) {
+        maskframe.innerHTML = '<img class="videofeed" alt="Camera mask: white is what counts as the colour">';
+        img = maskframe.querySelector('img');
+    }
+    var old = mask_url;
+    mask_url = URL.createObjectURL(blob);
+    img.src = mask_url;
+    if (old) { URL.revokeObjectURL(old); }
+    lab_match.textContent = isNaN(matched) ? '' : Math.round(matched * 100) + '% of the picture is ' + colour.replace(/_/g, ' ');
+}
+function stop_mask_stream()
+{
+    mask_loop_id = 0;
+    maskframe.innerHTML = ' ';
+    lab_match.textContent = '';
+    if (mask_url) { URL.revokeObjectURL(mask_url); mask_url = null; }
+}
 
 // Sliders: a minimum can't pass its maximum (it pushes it along), and the change is sent once the slider stops
 document.querySelectorAll('.lab-slider').forEach(function (slider) {
@@ -101,7 +139,6 @@ async function send_lab_sliders()
 }
 
 lab_colour_select.onchange = function () { show_lab_sliders(); start_mask_stream(); lab_note_text(''); };
-document.querySelectorAll('input[name="lab_view"]').forEach(function (radio) { radio.onchange = start_mask_stream; });
 lab_tolerance.oninput = function () { lab_tolerance_value.textContent = lab_tolerance.value; };
 
 // A new colour starts by matching everything: pick it from the picture next

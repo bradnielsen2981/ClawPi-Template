@@ -2,7 +2,6 @@
 # Changes the LAB colour ranges the camera uses straight away; Save writes them to Hiwonder's lab_config.yaml
 # (with a dated backup), so they are kept and shared with lab_tool. See interfaces/labcolourinterface.py.
 
-import time
 import cv2
 from flask import Blueprint, request, jsonify, Response, current_app
 from routes.shared import get_robot, is_admin, admin_only
@@ -107,26 +106,25 @@ def revert_lab_colours():
     camera.lab_colours = colours
     return lab_reply(camera, f'loaded {backup} (press Save to keep it)' if backup else 'changes undone')
 
-def maskstream(camera, colour, view):
-    """The card's preview: what the colour detector sees for one colour, about 8 times a second.
-    It reads the camera's colours every time, so a slider change shows on the next picture."""
-    while camera.status == "Running":
-        frame = camera.get_rgb_frame()
-        if frame is not None:
-            picture, _ = LAB.mask_picture(frame, camera.lab_colours.get(colour), view)
-            ok, jpeg = cv2.imencode('.jpg', picture, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
-            if ok:
-                yield b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n'
-        time.sleep(0.12)
-
-@bp.route('/maskfeed')
-def maskfeed():
-    """Put this in an img tag's src: /maskfeed?colour=red&view=mask (or view=picture)."""
+# The card's mask preview: one black and white picture per request (white = counts as the colour). The page asks
+# for the next one as soon as it has shown the last, so it never holds a connection open the way a video stream
+# does (browsers allow only about 6 open connections to one server, and the camera streams already use some).
+@bp.route('/maskpicture')
+def maskpicture():
+    """/maskpicture?colour=red: a JPEG of the colour detector's mask for that colour, with the fraction of the
+    picture that matches in the X-Match header. 204 if there is no picture."""
     robot = get_robot()
     if not is_admin() or not robot:
         return '', 204
-    view = 'picture' if request.args.get('view') == 'picture' else 'mask'
-    response = Response(maskstream(robot.CAMERA, request.args.get('colour', ''), view),
-                        mimetype='multipart/x-mixed-replace; boundary=frame')
+    camera = robot.CAMERA
+    frame = camera.get_rgb_frame()
+    if frame is None:
+        return '', 204
+    picture, matched = LAB.mask_picture(frame, camera.lab_colours.get(request.args.get('colour', '')), 'mask')
+    ok, jpeg = cv2.imencode('.jpg', picture, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
+    if not ok:
+        return '', 204
+    response = Response(jpeg.tobytes(), mimetype='image/jpeg')
     response.headers['Cache-Control'] = 'no-store'
+    response.headers['X-Match'] = f'{matched:.4f}'
     return response

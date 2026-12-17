@@ -20,13 +20,11 @@
                            pattern="[a-z][a-z0-9_]*" title="lower case letters, digits and _" aria-label="New colour name">
                     <button type="submit" class="btn btn-outline-primary"><i class="fa-solid fa-plus" aria-hidden="true"></i> Add</button>
                 </form>
-                <div class="btn-group btn-group-sm" role="group" aria-label="Preview">
-                    <input type="radio" class="btn-check" name="lab_view" id="lab_view_mask" value="mask" checked>
-                    <label class="btn btn-outline-secondary" for="lab_view_mask">Mask</label>
-                    <input type="radio" class="btn-check" name="lab_view" id="lab_view_picture" value="picture">
-                    <label class="btn btn-outline-secondary" for="lab_view_picture">Picture</label>
+                <!-- Camera mask: the colour detector's view of this colour as a black and white silhouette -->
+                <div>
+                    <span class="d-flex small mb-1">Camera mask<span id="lab_match" class="ms-auto text-body-secondary" aria-live="polite"></span></span>
+                    <div id="maskframe" class="video-frame lab-pick-target" title="White = counts as this colour"> </div>
                 </div>
-                <div id="maskframe" class="video-frame lab-pick-target" title="White = counts as this colour"> </div>
                 <p class="config-help">White is what counts as the colour. Aim for the object white and everything else black.</p>
             </div>
 

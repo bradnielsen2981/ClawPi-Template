@@ -152,7 +152,6 @@
     background: var(--bs-tertiary-bg);
     font-size: 0.9rem;
 }
-.voice-transcript-tall { height: 16rem; } /* the Dashboard's card: room for a longer conversation */
 .voice-line + .voice-line { margin-top: 0.6rem; }
 .voice-line .voice-time { font-size: 0.75rem; color: var(--bs-secondary-color); margin-right: 0.4rem; }
 .voice-line .voice-reply { margin-left: 1.5rem; color: var(--bs-secondary-color); }
