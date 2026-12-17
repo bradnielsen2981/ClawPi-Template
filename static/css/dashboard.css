@@ -142,6 +142,9 @@
 .voice-level .progress-bar { transition: width 0.2s; background: var(--app-accent); }
 .voice-transcript {
     height: 6rem;
+    min-height: 4rem;
+    max-height: 80vh;
+    resize: vertical; /* drag the bottom right corner to make it taller */
     overflow-y: auto;
     padding: 0.75rem;
     border-radius: var(--app-radius-sm);
@@ -149,6 +152,7 @@
     background: var(--bs-tertiary-bg);
     font-size: 0.9rem;
 }
+.voice-transcript-tall { height: 16rem; } /* the Dashboard's card: room for a longer conversation */
 .voice-line + .voice-line { margin-top: 0.6rem; }
 .voice-line .voice-time { font-size: 0.75rem; color: var(--bs-secondary-color); margin-right: 0.4rem; }
 .voice-line .voice-reply { margin-left: 1.5rem; color: var(--bs-secondary-color); }
