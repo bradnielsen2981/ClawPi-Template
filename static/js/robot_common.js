@@ -29,8 +29,7 @@ function hide_dashboard()
     dashboard.style.display = "none";
     show_robot_parts(false);
     board_offline_alert.style.setProperty('display', 'none', 'important');
-    videofeed.innerHTML = ' ';
-    colour_mask_on = false;
+    stop_video_feed();
     colour_mask_button.hidden = true;
     end_hold();
     load_robot_button.style.display = "inline-flex";
@@ -44,9 +43,7 @@ function show_dashboard()
     loader.style.display = 'none';
     dashboard.style.display = "";
     show_robot_parts(true);
-    // A new address each time: with the same address the browser reuses the picture it already has
-    // (the last frame before shutdown) instead of opening a new video stream
-    show_colour_mask(false);
+    start_video_feed();
     robot_buttons.style.display = "flex";
     shutdown_robot_button.style.display = "inline-flex";
     load_robot_button.style.display = "none";
@@ -177,21 +174,65 @@ save_photo_button.onclick = async function () {
     }, 6000);
 };
 
-// Colour mask: only shown while colour detection is on. It swaps the camera picture for the detector's black and
-// white mask (white = any colour it is looking for) and back again.
-var colour_mask_on = false;
+// The camera picture: one video stream, opened when the robot is shown and kept open until it is hidden.
+// A new address each time: with the same address the browser reuses the picture it already has (the last frame
+// before shutdown) instead of opening a new video stream.
+function start_video_feed()
+{
+    stop_video_feed();
+    videofeed.innerHTML = '<img src="/videofeed?t=' + Date.now() + '" class="videofeed" alt="Robot camera">' +
+                          '<img class="videofeed" hidden alt="Colour detection mask">';
+}
+function stop_video_feed()
+{
+    show_colour_mask(false);
+    // Clearing src closes the stream now; only removing the img can leave it open, using up one of the browser's
+    // few connections to the robot (too many and new pictures wait forever: the camera view freezes)
+    videofeed.querySelectorAll('img').forEach(function (img) { img.src = 'data:,'; });
+    videofeed.innerHTML = ' ';
+}
+
+// Colour mask: only shown while colour detection is on. It covers the camera picture with the detector's black and
+// white mask (white = any colour it is looking for). The video stream underneath keeps running; the mask is fetched
+// one picture at a time while it is shown, so switching back and forth never opens new connections.
+var COLOUR_MASK_INTERVAL_MS = 150;
+var colour_mask_on = false, colour_mask_loop = 0, colour_mask_url = null;
 function show_colour_mask(on)
 {
     colour_mask_on = on;
-    // A new address each time so the browser opens a new stream instead of reusing the last picture
-    videofeed.innerHTML = on
-        ? '<img src="/colourmaskfeed?t=' + Date.now() + '" class="videofeed" alt="Colour detection mask">'
-        : '<img src="/videofeed?t=' + Date.now() + '" class="videofeed" alt="Robot camera">';
+    var mask = videofeed.querySelectorAll('img')[1];
+    if (mask && !on) { mask.hidden = true; } // shown again once its first picture arrives
+    if (on) { run_colour_mask(++colour_mask_loop); }
+    else {
+        colour_mask_loop++; // stops the loop
+        if (colour_mask_url) { URL.revokeObjectURL(colour_mask_url); colour_mask_url = null; }
+        if (mask) { mask.removeAttribute('src'); }
+    }
     colour_mask_button.classList.toggle('btn-success', on);
     colour_mask_button.classList.toggle('btn-outline-secondary', !on);
     colour_mask_button.setAttribute('aria-pressed', on ? 'true' : 'false');
 }
 colour_mask_button.onclick = function () { show_colour_mask(!colour_mask_on); };
+async function run_colour_mask(id)
+{
+    while (colour_mask_loop == id && robot_loaded == 1) {
+        if (!document.hidden) {
+            try {
+                var response = await fetch('/colourmaskpicture?t=' + Date.now());
+                var mask = videofeed.querySelectorAll('img')[1];
+                if (colour_mask_loop != id) { break; }
+                if (response.status == 200 && mask) {
+                    var old = colour_mask_url;
+                    colour_mask_url = URL.createObjectURL(await response.blob());
+                    mask.src = colour_mask_url;
+                    mask.hidden = false;
+                    if (old) { URL.revokeObjectURL(old); }
+                }
+            } catch (error) { }
+        }
+        await new Promise(function (resolve) { setTimeout(resolve, COLOUR_MASK_INTERVAL_MS); });
+    }
+}
 
 //---HOLD-DOWN BUTTONS (movement, claw, camera)---------------------------------------
 // While a .hold-btn is held its action is sent every HOLD_RESEND_MS. Letting go sends /release (stop).
