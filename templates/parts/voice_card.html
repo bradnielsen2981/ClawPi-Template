@@ -1,9 +1,15 @@
-{# The Voice Agent card, on the Configure Robot page (static/js/voice_card.js) #}
-<!-- Voice agent: turn listening on and off, and see what it has heard -->
+{# The Voice Agent card (static/js/voice_card.js). On the Dashboard it is just listening, the voice, the mic and the
+   transcript; the Configure Robot page includes it with voice_settings=true to add the Brain and Voice and volume
+   settings (static/js/voice_settings.js). #}
+<!-- Voice agent: turn listening and the voice on and off, see what it has heard, type a command -->
 <div id="voice_card" class="card">
     <div class="card-header d-flex align-items-center gap-2">
         <h2 class="card-title"><i class="fa-solid fa-microphone"></i> Voice Agent</h2>
         <span id="voice_status" class="badge text-bg-secondary ms-auto">off</span>
+        {# Both start off when the robot loads #}
+        <button id="speaker_toggle_button" type="button" class="btn btn-outline-secondary" title="Turn the robot's voice and sounds on" aria-label="Turn the voice on" aria-pressed="false">
+            <i class="fa-solid fa-volume-xmark" aria-hidden="true"></i> Voice off
+        </button>
         <button id="voice_toggle_button" type="button" class="btn btn-outline-success" title="Start listening for voice commands" aria-label="Start listening">
             <i class="fa-solid fa-microphone" aria-hidden="true"></i> Listen
         </button>
@@ -23,7 +29,7 @@
         </div>
 
         <div id="voice_transcript" class="voice-transcript" aria-live="polite">
-            <p class="text-body-secondary mb-0">Press Listen and give a command, or say "Hello Hiwonder" at any time to start listening.</p>
+            <p class="text-body-secondary mb-0">Press Listen and give a command, or type one below. Press Voice to hear the replies.</p>
         </div>
 
         <!-- Type a command instead of saying it: it goes to the same language model as speech -->
@@ -35,12 +41,9 @@
                     <i class="fa-solid fa-paper-plane" aria-hidden="true"></i> Send
                 </button>
             </div>
-            <div class="form-check small mb-0">
-                <input id="type_command_speak" class="form-check-input" type="checkbox" checked>
-                <label class="form-check-label" for="type_command_speak">Say the reply out loud</label>
-            </div>
         </form>
         <p id="voice_backends" class="voice-note"></p>
+        {% if voice_settings %}
 
         <!-- Brain: the language model that understands what is said, its API key, and the speech engines -->
         <details id="brain_settings" class="picture-settings voice-details">
@@ -122,5 +125,6 @@
                 <p id="voice_settings_note" class="voice-note"></p>
             </div>
         </details>
+        {% endif %}
     </div>
 </div>

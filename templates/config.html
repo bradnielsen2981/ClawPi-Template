@@ -86,16 +86,12 @@
 
             {% include "parts/colour_calibration_card.html" %}
 
-            {% include "parts/voice_card.html" %}
+            {% with voice_settings = true %}{% include "parts/voice_card.html" %}{% endwith %}
         </div>
     </div>
 
-    <!-- SECOND COLUMN (1/3): detection data and the settings from the config table -->
+    <!-- SECOND COLUMN (1/3): the settings from the config table -->
     <div class="col-lg-4 d-flex flex-column gap-4">
-
-        <div class="robot-only" {% if not robot_loaded %}style="display:none"{% endif %}>
-            {% include "parts/detection_data_card.html" %}
-        </div>
 
         <!-- Detector settings: one group per detector. A group opens when its detector is turned on. -->
         <div id="detector_settings_card" class="card">
@@ -158,6 +154,7 @@
     <script src="/static/js/robot_common.js"></script>
     <script src="/static/js/camera_settings.js"></script>
     <script src="/static/js/voice_card.js"></script>
+    <script src="/static/js/voice_settings.js"></script>
     <script src="/static/js/colour_calibration.js"></script>
     <script src="/static/js/config.js"></script>
 {% endblock %}

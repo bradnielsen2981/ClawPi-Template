@@ -1,5 +1,5 @@
 /* Shared by the Dashboard (dashboard.js) and the Configure Robot page (config.js): loading and shutting down the
-   robot, the camera view, camera tilt and pan, the detection buttons and the Detection Data card.
+   robot, the camera view, camera tilt and pan, the detection buttons and their Detection Data dropdown.
    A page's own scripts add their cards with on_robot_shown(), on_robot_hidden() and add_poller(), and the last
    script on the page calls start_page(). */
 
@@ -30,6 +30,8 @@ function hide_dashboard()
     show_robot_parts(false);
     board_offline_alert.style.setProperty('display', 'none', 'important');
     videofeed.innerHTML = ' ';
+    colour_mask_on = false;
+    colour_mask_button.hidden = true;
     end_hold();
     load_robot_button.style.display = "inline-flex";
     robot_buttons.style.display = "none";
@@ -44,7 +46,7 @@ function show_dashboard()
     show_robot_parts(true);
     // A new address each time: with the same address the browser reuses the picture it already has
     // (the last frame before shutdown) instead of opening a new video stream
-    videofeed.innerHTML = '<img src="/videofeed?t=' + Date.now() + '" class="videofeed" alt="Robot camera">';
+    show_colour_mask(false);
     robot_buttons.style.display = "flex";
     shutdown_robot_button.style.display = "inline-flex";
     load_robot_button.style.display = "none";
@@ -174,6 +176,22 @@ save_photo_button.onclick = async function () {
         save_photo_button.classList.replace('btn-success', 'btn-outline-secondary');
     }, 6000);
 };
+
+// Colour mask: only shown while colour detection is on. It swaps the camera picture for the detector's black and
+// white mask (white = any colour it is looking for) and back again.
+var colour_mask_on = false;
+function show_colour_mask(on)
+{
+    colour_mask_on = on;
+    // A new address each time so the browser opens a new stream instead of reusing the last picture
+    videofeed.innerHTML = on
+        ? '<img src="/colourmaskfeed?t=' + Date.now() + '" class="videofeed" alt="Colour detection mask">'
+        : '<img src="/videofeed?t=' + Date.now() + '" class="videofeed" alt="Robot camera">';
+    colour_mask_button.classList.toggle('btn-success', on);
+    colour_mask_button.classList.toggle('btn-outline-secondary', !on);
+    colour_mask_button.setAttribute('aria-pressed', on ? 'true' : 'false');
+}
+colour_mask_button.onclick = function () { show_colour_mask(!colour_mask_on); };
 
 //---HOLD-DOWN BUTTONS (movement, claw, camera)---------------------------------------
 // While a .hold-btn is held its action is sent every HOLD_RESEND_MS. Letting go sends /release (stop).
@@ -371,6 +389,14 @@ stop_detection_button.onclick = function () {
     new_ajax_helper('/turn_off_detection', function () { set_all_detection_buttons_off(); });
 };
 
+// The Colour mask button follows colour detection; turning detection off goes back to the camera picture
+function sync_colour_mask_button(detectors)
+{
+    var colour_on = detectors.includes('detect_colour');
+    colour_mask_button.hidden = !colour_on;
+    if (!colour_on && colour_mask_on) { show_colour_mask(false); }
+}
+
 //---DETECTION DATA CARD--------------------------------------------------------------
 var detection_hooks = []; // fn(active detector names) after every detection data poll (e.g. config.js)
 function start_polling()
@@ -393,6 +419,7 @@ async function poll_detection_data()
         Object.values(detect_groups).forEach(function (group) {
             if (group.dataset.busy !== '1') { sync_group(group, reply.detectors); }
         });
+        sync_colour_mask_button(reply.detectors);
         show_detection_data(reply.detectors, reply.data);
         detection_hooks.forEach(function (fn) { fn(reply.detectors); });
     } catch (error) { }

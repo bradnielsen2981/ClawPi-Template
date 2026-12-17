@@ -85,8 +85,10 @@ class SilentSound():
     Stands in for the voice agent if it can't be loaded. It has the same basic methods, so calls like
     ROBOT.SOUND.say("Hello") keep working; say() prints the message instead of speaking it.
     """
-    def say(self, message, block=False, voice=None):
+    speaker_on = False
+    def say(self, message, block=False, voice=None, force=False):
         print(f"[sound off] {message}")
+    def set_speaker(self, on): pass
     def load_mp3(self, song): pass
     def play_music(self, times=-1): pass
     def pause_music(self): pass
@@ -135,11 +137,12 @@ class RobotInterface(ClawPi):
         robot_name = self.CONFIG.get('general.robot_name', 'Wally') if self.CONFIG else 'Wally'
 
         # Speaker, music and voice commands through the WonderEcho Pro (see voiceagentinterface.py).
-        # Saying "Hello Hiwonder" turns listening on (the dashboard's Listen button does the same).
+        # Listening and the voice both start off: the Voice Agent card's Listen and Voice buttons turn them on
+        # (or SOUND.start_listening() and SOUND.set_speaker(True) in code).
         try:
             from voiceagentinterface import VoiceAgentInterface
             self.SOUND = VoiceAgentInterface(robot=self, name=robot_name)
-            self.SOUND.start_wake_word_watch()
+            self.SOUND.set_speaker(False)
         except Exception as e:
             self.logger.error(f"Voice agent failed to start, sound is off: {e}")
             self.SOUND = SilentSound()

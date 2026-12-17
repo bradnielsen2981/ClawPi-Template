@@ -1,10 +1,11 @@
 {# Shared by dashboard.html and config.html. The tilt, pan (hold down) and centre buttons sit in the header, with a
-   button that saves the picture (as shown, with detections drawn) in static/photos. #}
+   button that saves the picture (as shown, with detections drawn) in static/photos. While colour detection is on, a
+   Colour mask button swaps the picture for the detector's black and white mask (static/js/robot_common.js). #}
 <!-- Camera view -->
 <div class="card">
     <div class="card-header d-flex align-items-center flex-wrap gap-2">
         <h2 class="card-title"><i class="fa-solid fa-video"></i> Camera</h2>
-        <div class="ms-auto d-flex align-items-center gap-2">
+        <div class="camera-controls ms-auto d-flex align-items-center gap-2">
             <div class="btn-group btn-group-sm" role="group" aria-label="Camera tilt">
                 <button type="button" class="btn btn-outline-secondary hold-btn" data-action="camera_up" title="Tilt the camera up (hold)" aria-label="Tilt the camera up (hold down)"><i class="fa-solid fa-chevron-up"></i></button>
                 <button type="button" class="btn btn-outline-secondary hold-btn" data-action="camera_down" title="Tilt the camera down (hold)" aria-label="Tilt the camera down (hold down)"><i class="fa-solid fa-chevron-down"></i></button>
@@ -18,6 +19,10 @@
             </button>
             <button id="save_photo_button" type="button" class="btn btn-sm btn-outline-secondary" title="Save a picture" aria-label="Save a picture from the camera">
                 <i class="fa-solid fa-camera" aria-hidden="true"></i>
+            </button>
+            <button id="colour_mask_button" type="button" class="btn btn-sm btn-outline-secondary" hidden aria-pressed="false"
+                    title="Show what colour detection sees (white = a colour it is looking for)" aria-label="Show the colour detection mask">
+                <i class="fa-solid fa-circle-half-stroke" aria-hidden="true"></i> Colour mask
             </button>
             <a id="photo_link" class="small" href="#" target="_blank" rel="noopener" hidden>saved</a>
         </div>

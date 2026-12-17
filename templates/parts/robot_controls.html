@@ -114,6 +114,15 @@
                     <i class="fa-solid fa-ban"></i> Stop all
                 </button>
             </div>
+
+            <!-- Detection data: what each running detector sees, then the raw data (filled in by robot_common.js) -->
+            <details class="raw-data mt-3">
+                <summary>Detection Data</summary>
+                <div id="detection_data">
+                    <p class="text-body-secondary mb-0">No detection running.</p>
+                </div>
+                <pre id="detection_raw">{}</pre>
+            </details>
         </div>
 
     </div>

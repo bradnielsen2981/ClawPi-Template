@@ -1,9 +1,11 @@
-# The camera, used by both pages: the video stream, the detection buttons and the Detection Data card, the camera
+# The camera, used by both pages: the video stream, the detection buttons and their Detection Data dropdown, the camera
 # header buttons (centre, save picture) and the Picture and Frame Rate card's exposure settings.
 
-import os
+import os, time
+import cv2
 from flask import Blueprint, request, jsonify, Response, current_app
 from routes.shared import get_robot, admin_only, CONFIG
+from interfaces import labcolourinterface as LAB
 
 bp = Blueprint('camera', __name__)
 
@@ -29,6 +31,30 @@ def videofeed():
         return '', 204
     response = Response(videostream(robot.CAMERA), mimetype='multipart/x-mixed-replace; boundary=frame')
     response.headers['Cache-Control'] = 'no-store' # a live stream: never keep a copy
+    return response
+
+
+# COLOUR MASK (the Colour mask button, shown while colour detection is on)---------------------
+def colourmaskstream(camera):
+    """What the colour detector sees: white where any colour it is looking for is found, about 8 times a second.
+    It reads the colours and their ranges every time, so changing them shows on the next picture."""
+    while camera.status == "Running":
+        frame = camera.get_rgb_frame()
+        if frame is not None:
+            ranges = [camera.lab_colours[c] for c in camera.get_detection_colours() if c in camera.lab_colours]
+            ok, jpeg = cv2.imencode('.jpg', LAB.combined_mask_picture(frame, ranges), [int(cv2.IMWRITE_JPEG_QUALITY), 70])
+            if ok:
+                yield b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n'
+        time.sleep(0.12)
+
+@bp.route('/colourmaskfeed')
+def colourmaskfeed():
+    """Put this in the src attribute of an img tag."""
+    robot = get_robot()
+    if not robot:
+        return '', 204
+    response = Response(colourmaskstream(robot.CAMERA), mimetype='multipart/x-mixed-replace; boundary=frame')
+    response.headers['Cache-Control'] = 'no-store'
     return response
 
 
@@ -172,7 +198,7 @@ def set_camera_settings():
         try:
             if 'auto_exposure' in request.form:
                 changes['auto_exposure'] = request.form['auto_exposure'] == 'true'
-            for key in ('exposure_ms', 'gamma', 'brightness'):
+            for key in ('exposure_ms', 'gamma', 'brightness', 'min_fps'):
                 if key in request.form:
                     changes[key] = float(request.form[key])
         except ValueError:

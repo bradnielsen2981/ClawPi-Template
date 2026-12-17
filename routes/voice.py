@@ -1,5 +1,5 @@
-# The Voice Agent card (config page) and the voice badge (Dashboard): listening, the transcript, typed commands,
-# hearing the microphone, the language model ("Brain"), and the Piper voice and speaker volume.
+# The Voice Agent card (Dashboard and config page): listening and the voice on/off, the transcript, typed commands,
+# hearing the microphone, and (config page only) the language model ("Brain") and the Piper voice and volume.
 
 from flask import Blueprint, request, jsonify, Response, current_app
 from routes.shared import get_robot, admin_only, CONFIG
@@ -16,6 +16,7 @@ def voice_status():
     voice = robot.SOUND
     reply = {'loaded':True, 'available':hasattr(voice, 'transcript'),
              'listening':getattr(voice, 'listening', False),
+             'speaker_on':getattr(voice, 'speaker_on', False),
              'state':getattr(voice, 'state', 'off') if getattr(voice, 'listening', False) else 'off',
              'sound_level':round(getattr(voice, 'sound_level', 0)),
              'min_command_level':getattr(voice, 'min_command_level', 0), # quieter speech is ignored
@@ -41,6 +42,17 @@ def stop_listening():
     current_app.logger.info('stop listening')
     robot.SOUND.stop_listening()
     return jsonify({'message':'not listening', 'listening':False})
+
+# Voice and sound on or off (both start off when the robot loads)
+@bp.route('/set_speaker', methods=['POST'])
+def set_speaker():
+    robot = get_robot()
+    if not robot or not hasattr(robot.SOUND, 'set_speaker'):
+        return jsonify({'message':'voice agent not running'})
+    on = request.form.get('on') == 'true'
+    robot.SOUND.set_speaker(on)
+    current_app.logger.info(f"voice {'on' if on else 'off'}")
+    return jsonify({'message':'voice on' if on else 'voice off', 'speaker_on':robot.SOUND.speaker_on})
 
 # The live microphone for the "Hear mic" button: raw 16 kHz mono 16 bit samples, played by the browser with
 # Web Audio (see static/js/voice_card.js). Shares the microphone with listening, so both work at once.
@@ -159,7 +171,7 @@ def say_test_phrase():
         if robot.SOUND.set_piper_voice(request.form['voice'], save=False):
             CONFIG.set('voice.piper_voice', robot.SOUND.get_piper_voice(), notify=False)
     robot.SOUND.stop_speaking() # a new test replaces one still being spoken
-    robot.SOUND.say(text, voice='piper')
+    robot.SOUND.say(text, voice='piper', force=True) # a test is heard even with the voice off
     return jsonify({'message':'speaking'})
 
 @bp.route('/set_volume', methods=['POST'])

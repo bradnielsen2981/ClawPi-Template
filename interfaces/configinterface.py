@@ -33,7 +33,9 @@ def setting(key, type, datatype, default, label, min=None, max=None, step=None, 
 DEFAULTS = [
     # Picture and frame rate (the camera's own controls, set with v4l2-ctl)
     setting('camera.auto_exposure', 'interface', 'bool', True, 'Auto exposure',
-            description='The camera chooses the exposure: bright, but only about 5 fps indoors'),
+            description='The exposure follows the light: as bright as it can be while keeping the minimum frame rate'),
+    setting('camera.min_fps', 'interface', 'float', 12, 'Minimum frame rate (auto exposure)', 5, 22, 1,
+            description='Auto exposure never lengthens the exposure past this frame rate. Lower = brighter in dim light'),
     setting('camera.exposure_ms', 'interface', 'float', 20, 'Exposure (ms)', 5, 160, 5,
             description='Used when auto exposure is off. Shorter = faster frame rate, darker picture'),
     setting('camera.gamma', 'interface', 'int', 67, 'Gamma (brightens shadows)', 1, 500, 1),
@@ -183,7 +185,7 @@ class Config:
         try:
             with open(OLD_CAMERA_SETTINGS_FILE) as f:
                 saved = json.load(f)
-            for name in ('auto_exposure', 'exposure_ms', 'gamma', 'brightness'):
+            for name in ('auto_exposure', 'exposure_ms', 'gamma', 'brightness', 'min_fps'):
                 if name in saved:
                     values['camera.' + name] = saved[name]
         except (OSError, ValueError):

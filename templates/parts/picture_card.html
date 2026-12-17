@@ -6,15 +6,16 @@
     </div>
     <div class="card-body picture-settings">
         <p class="small text-body-secondary mt-0 mb-2">
-            With auto exposure the camera lengthens each frame to make the picture bright, which is slow
-            indoors (about 5 fps). A short exposure with gamma turned up runs at about 18 fps.
+            Auto exposure makes the picture as bright as it can without the frame rate falling below the
+            minimum. In dim light it stops there: turn gamma up, or lower the minimum, for a brighter picture.
+            A short fixed exposure with gamma turned up runs at about 18 fps.
         </p>
         <div class="d-flex flex-wrap gap-2 mb-3">
             <button id="camera_fast_button" type="button" class="btn btn-sm btn-outline-primary">
                 <i class="fa-solid fa-gauge-high" aria-hidden="true"></i> Fast (~18 fps)
             </button>
             <button id="camera_default_button" type="button" class="btn btn-sm btn-outline-secondary">
-                <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Camera defaults (auto)
+                <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Defaults (auto, 12 fps or more)
             </button>
         </div>
         <div class="form-check form-switch mb-2">
@@ -24,6 +25,8 @@
         <div class="picture-sliders">
             <label for="exposure_slider" class="small d-flex">Exposure<span id="exposure_value" class="ms-auto text-body-secondary">-</span></label>
             <input id="exposure_slider" type="range" class="form-range" min="5" max="160" step="5" value="20" data-setting="exposure_ms">
+            <label for="min_fps_slider" class="small d-flex">Minimum frame rate (auto exposure)<span id="min_fps_value" class="ms-auto text-body-secondary">-</span></label>
+            <input id="min_fps_slider" type="range" class="form-range" min="5" max="22" step="1" value="12" data-setting="min_fps">
             <label for="gamma_slider" class="small d-flex">Gamma (brightens shadows)<span id="gamma_value" class="ms-auto text-body-secondary">-</span></label>
             <input id="gamma_slider" type="range" class="form-range" min="1" max="500" step="1" value="67" data-setting="gamma">
             <label for="brightness_slider" class="small d-flex">Brightness<span id="brightness_value" class="ms-auto text-body-secondary">-</span></label>

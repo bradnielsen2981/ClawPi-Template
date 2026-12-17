@@ -540,6 +540,7 @@ class VoiceAgentInterface():
         self._last_stop_word = 0.0
 
         # Speaking: say() queues text, one background thread speaks it in order
+        self.speaker_on = True      # False: say() and play_sound() are silent (the words are still logged and printed)
         self._speech_queue = queue.Queue()
         self._speaking = threading.Event()
         self._sound_processes = []  # The aplay (and ffmpeg) processes playing right now
@@ -839,15 +840,32 @@ class VoiceAgentInterface():
 
     #-------------------------------------------
     # Speaker: sounds, music and volume
-    def play_sound(self, path, block=False, loops=1):
+    def set_speaker(self, on):
+        """
+        Turns the voice and sounds on or off. Off stops anything being said or played, and say() and play_sound()
+        stay silent until it is turned on again (what would have been said is still printed and logged).
+
+        Args:
+            on (bool): True to speak and play sounds.
+        """
+        self.speaker_on = bool(on)
+        self.logger.info(f"voice and sound {'on' if self.speaker_on else 'off'}")
+        if not self.speaker_on:
+            self.stop_speaking()
+
+    def play_sound(self, path, block=False, loops=1, force=False):
         """
         Plays a sound or music file (wav, mp3, ogg, ...) on the WonderEcho speaker. Stops anything already playing.
+        Silent while the voice and sound are off (set_speaker), unless force is True.
 
         Args:
             path (str): The file, e.g. 'static/music/missionimpossible.mp3'.
             block (bool, optional): True waits until it has finished.
             loops (int, optional): How many times to play it. -1 repeats until stop_sound().
+            force (bool, optional): True plays it even with the voice and sound off.
         """
+        if not self.speaker_on and not force:
+            return
         if not os.path.exists(path):
             self.logger.warning(f"Sound file not found: {path}")
             return
@@ -935,22 +953,28 @@ class VoiceAgentInterface():
 
     #-------------------------------------------
     # Speaking (text to speech)
-    def say(self, text, block=False, voice=None):
+    def say(self, text, block=False, voice=None, force=False):
         """
-        Speaks text out loud. Sentences are spoken in order, in the background.
+        Speaks text out loud. Sentences are spoken in order, in the background. While the voice and sound are off
+        (set_speaker) the text is only printed and logged, unless force is True.
 
         Args:
             text (str): What to say.
             block (bool, optional): True waits until it has been said.
             voice (str, optional): 'openai', 'piper' or 'espeak-ng' to use that voice. None uses the voice chosen
                                    with set_llm_settings() (Piper unless changed), falling back to espeak-ng.
+            force (bool, optional): True speaks even with the voice and sound off (e.g. testing a voice).
         """
         text = str(text or '').strip()
         if not text:
             return
+        if not self.speaker_on and not force:
+            self.logger.info(f"say (voice off): {text}")
+            print(f"[{self.name} says, voice off] {text}")
+            return
         done = threading.Event()
         self._speaking.set()
-        self._speech_queue.put((text, done, voice))
+        self._speech_queue.put((text, done, voice, force))
         if block:
             done.wait()
 
@@ -969,12 +993,12 @@ class VoiceAgentInterface():
 
     def _speech_loop(self):
         while True:
-            text, done, voice = self._speech_queue.get()
+            text, done, voice, force = self._speech_queue.get()
             try:
                 self.logger.info(f"say: {text}")
                 path = self._synthesise(text, voice)
                 if path:
-                    self.play_sound(path, block=True)
+                    self.play_sound(path, block=True, force=force) # silent if the voice was turned off meanwhile
                     os.remove(path)
                 else:
                     print(f"[{self.name} says] {text}")

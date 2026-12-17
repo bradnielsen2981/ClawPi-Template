@@ -27,14 +27,25 @@ from camera_detectors import Detector, DETECTOR_CLASSES, DETECTOR_NAMES, json_sa
 RGB_IMAGE_TOPIC = '/image_raw'
 DEPTH_IMAGE_TOPIC = '/ascamera/camera_publisher/depth0/image_raw' # only with a fitted ascamera depth camera
 
-# Exposure: the camera can't take a frame faster than its exposure time. With auto exposure it lengthens the
-# exposure to make the picture bright, so indoors (measured 2026-11-29) it uses about 160 ms and runs at only ~5 fps.
-# A short fixed exposure with gamma turned up runs at ~18 fps with a slightly flatter picture:
-#   exposure 20 ms + gamma 200 -> 18 fps, brightness 65/255   (auto: 5 fps, brightness 81/255)
+# Exposure: the camera can't take a frame faster than its exposure time. The camera's own auto exposure has no
+# frame rate limit: indoors it picks about 160 ms and runs at only ~6 fps. So the camera is always left in manual
+# mode and auto exposure is done here instead (_auto_exposure_loop): it brightens the picture as far as it can
+# without the frame rate falling below min_fps. Measured 2026-12-17 (640x480, gamma 200), frame time vs exposure:
+#   <=20 ms -> 44 ms (22.6 fps)   40 ms -> 72 ms (14.4)   46 ms -> 80 ms (12.4)   50 ms -> 88 ms (11.4)
+#   60 ms -> 104 ms (9.6)         80 ms -> 140 ms (7.0)   camera's own auto: 160 ms (6.2 fps)
+# so above ~30 ms a frame takes about 1.7 x exposure + 4 ms.
 # The settings are applied with v4l2-ctl and saved, so they come back each time the robot starts.
 CAMERA_DEVICE = '/dev/video0'
-CAMERA_DEFAULTS = {'auto_exposure': True, 'exposure_ms': 20, 'gamma': 67, 'brightness': 0}  # the camera's own
+CAMERA_DEFAULTS = {'auto_exposure': True, 'exposure_ms': 20, 'gamma': 67, 'brightness': 0, 'min_fps': 12}
 CAMERA_FAST = {'auto_exposure': False, 'exposure_ms': 20, 'gamma': 200, 'brightness': 0}     # ~18 fps indoors
+AUTO_EXPOSURE_TARGET = 110  # average brightness (0-255) to aim for: about what the camera's own auto exposure gives
+AUTO_EXPOSURE_MIN_MS = 1    # shortest exposure auto exposure uses (bright light)
+AUTO_EXPOSURE_PERIOD = 0.5  # seconds between adjustments
+
+
+def max_exposure_ms(min_fps):
+    """The longest exposure (ms) that still gives min_fps, from the measurements above, with ~4 ms to spare."""
+    return max(5.0, (1000.0 / min_fps - 8) / 1.7)
 # Reliable, keep only the newest frame. The camera publishes RELIABLE (and large depth frames
 # never arrive on a best-effort (sensor data) subscription).
 CAMERA_QOS = 1
@@ -103,6 +114,11 @@ class CameraInterface():
         self.depth_frame = None # Newest raw depth frame (uint16 millimetres, 0 = no reading)
         self.rgb_frame_id = 0
         self.framerate = 0.0
+
+        # Exposure (see set_camera_settings). With auto_exposure on, _auto_exposure_loop sets the exposure.
+        self.auto_exposure = True
+        self.min_fps = 12.0
+        self._exposure_ms = None # the exposure last sent to the camera
 
         self.detection_data = {}
         self.active_detectors = []
@@ -205,6 +221,7 @@ class CameraInterface():
             self.status = "Running"
             self.thread = threading.Thread(target=self.update, daemon=True)
             self.thread.start()
+            threading.Thread(target=self._auto_exposure_loop, daemon=True).start()
             # Slow detectors (e.g. the neural network) run in their own threads and never hold up the others
             self.background_threads = []
             for detector in self.detectors.values():
@@ -231,29 +248,34 @@ class CameraInterface():
         The camera's exposure settings, read from the camera.
 
         Returns:
-            dict: {'auto_exposure' (bool), 'exposure_ms' (float), 'gamma' (int), 'brightness' (int)}, or None if
-                  the camera can't be reached.
+            dict: {'auto_exposure' (bool), 'exposure_ms' (float, the exposure in use now), 'gamma' (int),
+                  'brightness' (int), 'min_fps' (float), 'max_exposure_ms' (float, the longest auto exposure)},
+                  or None if the camera can't be reached.
         """
-        out = self._v4l2('--get-ctrl=auto_exposure,exposure_time_absolute,gamma,brightness')
+        out = self._v4l2('--get-ctrl=exposure_time_absolute,gamma,brightness')
         if out is None:
             return None
         values = dict(re.findall(r'(\w+):\s*(-?\d+)', out))
         try:
-            return {'auto_exposure': int(values['auto_exposure']) != 1,
+            return {'auto_exposure': self.auto_exposure,
                     'exposure_ms': int(values['exposure_time_absolute']) / 10, # the camera counts in 0.1 ms
-                    'gamma': int(values['gamma']), 'brightness': int(values['brightness'])}
+                    'gamma': int(values['gamma']), 'brightness': int(values['brightness']),
+                    'min_fps': self.min_fps, 'max_exposure_ms': round(max_exposure_ms(self.min_fps), 1)}
         except (KeyError, ValueError):
             return None
 
-    def set_camera_settings(self, auto_exposure=None, exposure_ms=None, gamma=None, brightness=None):
+    def set_camera_settings(self, auto_exposure=None, exposure_ms=None, gamma=None, brightness=None, min_fps=None):
         """
         Changes the camera's exposure. Leave a setting as None to keep it as it is. The settings are not saved here:
         the robot saves them in the database's config table (camera.*) and applies them when it starts.
 
         Args:
-            auto_exposure (bool, optional): True lets the camera choose the exposure (bright, but slow indoors).
+            auto_exposure (bool, optional): True: the exposure follows the light, as bright as it can be while
+                                            the frame rate stays at least min_fps. False: exposure_ms is used.
             exposure_ms (float, optional): Exposure time 1-500 ms when auto_exposure is off. Shorter = faster
                                            frame rate but a darker picture (about 20 ms gives ~18 fps).
+            min_fps (float, optional): 5-22, the lowest frame rate auto exposure allows (default 12). Lower gives
+                                       a brighter picture in dim light.
             gamma (int, optional): 1-500 (camera default 67). Higher brightens the dark parts of the picture.
             brightness (int, optional): -128 to 127 (default 0). Added to every pixel.
 
@@ -265,16 +287,53 @@ class CameraInterface():
             ctrls.append(f'gamma={int(max(1, min(500, gamma)))}')
         if brightness is not None:
             ctrls.append(f'brightness={int(max(-128, min(127, brightness)))}')
+        if min_fps is not None:
+            self.min_fps = float(max(5, min(22, float(min_fps))))
         if auto_exposure is not None:
-            ctrls.append(f'auto_exposure={3 if auto_exposure else 1}') # 3 = Aperture Priority (auto), 1 = Manual
-        if exposure_ms is not None and not auto_exposure:
-            ctrls.append(f'exposure_time_absolute={int(round(max(0.1, min(500, float(exposure_ms))) * 10))}')
-        if ctrls and self._v4l2('--set-ctrl=' + ','.join(ctrls)) is None:
+            self.auto_exposure = bool(auto_exposure)
+        # Always manual (1): the camera's own auto exposure (3) has no frame rate limit, so it is done here instead
+        ctrls.append('auto_exposure=1')
+        if self.auto_exposure: # start from the last auto exposure, kept within the new limit
+            exposure_ms = min(self._exposure_ms or AUTO_EXPOSURE_TARGET, max_exposure_ms(self.min_fps))
+        if exposure_ms is not None:
+            exposure_ms = max(0.1, min(500, float(exposure_ms)))
+            ctrls.append(f'exposure_time_absolute={int(round(exposure_ms * 10))}')
+        if self._v4l2('--set-ctrl=' + ','.join(ctrls)) is None:
             return None
+        if exposure_ms is not None:
+            self._exposure_ms = exposure_ms
         settings = self.get_camera_settings()
         if settings:
             self.logger.info(f"camera settings: {settings}")
         return settings
+
+    def _auto_exposure_loop(self):
+        """
+        Background thread: with auto_exposure on, nudges the exposure towards AUTO_EXPOSURE_TARGET brightness twice a
+        second, never longer than max_exposure_ms(min_fps). In dim light it stops at that limit (raise gamma, or
+        lower min_fps, for a brighter picture).
+        """
+        while self.status == "Running":
+            time.sleep(AUTO_EXPOSURE_PERIOD)
+            current = self._exposure_ms
+            if not self.auto_exposure or self.paused or current is None:
+                continue
+            with self.frame_lock:
+                frame = self.rgb_frame
+            if frame is None:
+                continue
+            level = float(cv2.cvtColor(frame[::8, ::8], cv2.COLOR_BGR2GRAY).mean())
+            # Brightness rises roughly with the square root of exposure (gamma bends it), so square the ratio;
+            # at most double or halve per step so it settles without overshooting
+            ratio = max(0.5, min(2.0, (AUTO_EXPOSURE_TARGET / max(level, 1.0)) ** 1.5))
+            limit = max_exposure_ms(self.min_fps)
+            target = max(AUTO_EXPOSURE_MIN_MS, min(limit, current * ratio))
+            if abs(target - current) < max(0.5, 0.06 * current):
+                continue # close enough: don't flicker
+            if self._v4l2(f'--set-ctrl=exposure_time_absolute={int(round(target * 10))}') is None:
+                time.sleep(5) # camera not reachable (e.g. a depth camera): try again later
+                continue
+            self._exposure_ms = target
 
     #---DETECTOR SETTINGS (from the config table)------------------------------------------
     def apply_detector_settings(self, settings):

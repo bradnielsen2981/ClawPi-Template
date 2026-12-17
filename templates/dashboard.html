@@ -11,11 +11,6 @@
         <p>Load the robot to see its camera and controls</p>
     </div>
     <div class="ms-auto d-flex align-items-center gap-2 flex-wrap">
-        {# What the voice agent is doing. Its card (listen, transcript, typed commands) is on the Configure Robot page. #}
-        <a id="voice_badge" href="{{ '/config' if is_admin else '#' }}" class="badge text-bg-secondary text-decoration-none"
-           title="Voice agent: listening is turned on and off on the Configure Robot page" {% if not robot_loaded %}style="display:none"{% endif %}>
-            <i class="fa-solid fa-microphone" aria-hidden="true"></i> <span id="voice_badge_text">voice off</span>
-        </a>
         <div id="loader" class="loader"></div>
         <button id="load_robot_button" type="button" title="Start the robot" aria-label="Load the robot" class="btn btn-success" {% if robot_loaded %}style="display:none"{% endif %}>
             <i class="fa-solid fa-play"></i> Load Robot
@@ -36,7 +31,7 @@
 {# The camera, cards and controls stay hidden until the robot has finished loading #}
 <div id="dashboard" class="row g-4" {% if not robot_loaded %}style="display:none"{% endif %}>
 
-    <!-- FIRST COLUMN (2/3): camera, controls and detection data -->
+    <!-- FIRST COLUMN (2/3): camera, controls (with the detection data) and the voice agent -->
     <div class="col-lg-8 d-flex flex-column gap-4">
 
         {% include "parts/camera_card.html" %}
@@ -44,9 +39,10 @@
         <div id="robot_buttons" class="d-flex flex-column gap-4">
 
             {% include "parts/robot_controls.html" %}
-
-            {% include "parts/detection_data_card.html" %}
         </div>
+
+        {# Listening, the voice, the mic and the transcript (its settings are on the Configure Robot page) #}
+        {% include "parts/voice_card.html" %}
     </div>
 
     <!-- SECOND COLUMN (1/3): movement and sensors -->
@@ -154,5 +150,6 @@
 {% block scripts %}
     <script> robot_loaded = {{robot_loaded}}; </script>
     <script src="/static/js/robot_common.js"></script>
+    <script src="/static/js/voice_card.js"></script>
     <script src="/static/js/dashboard.js"></script>
 {% endblock %}

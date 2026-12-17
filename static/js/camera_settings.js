@@ -1,23 +1,29 @@
 /* The Picture and Frame Rate card (Configure Robot page). Needs robot_common.js. */
 
 //---PICTURE AND FRAME RATE CARD (Configure Robot page)--------------------------------
-// Auto exposure is bright but slow indoors; a short exposure with gamma turned up is fast. The settings are saved
-// in the config table (camera.*), so they come back next time the robot starts.
-var picture_sliders = [exposure_slider, gamma_slider, brightness_slider];
+// Auto exposure is as bright as it can be above the minimum frame rate; a short fixed exposure with gamma turned
+// up is fastest. The settings are saved in the config table (camera.*), so they come back next time the robot starts.
+var picture_sliders = [exposure_slider, min_fps_slider, gamma_slider, brightness_slider];
+var auto_exposure_ms = null; // the exposure auto exposure chose, last time the settings were read
 function show_camera_settings(s)
 {
     if (!s) { picture_note.textContent = "The camera settings can't be read."; return; }
     auto_exposure_switch.checked = s.auto_exposure;
     exposure_slider.value = s.exposure_ms;
+    auto_exposure_ms = s.auto_exposure ? s.exposure_ms : null;
+    if (s.min_fps != null) { min_fps_slider.value = s.min_fps; }
+    min_fps_slider.disabled = !s.auto_exposure;
     gamma_slider.value = s.gamma;
     brightness_slider.value = s.brightness;
-    exposure_slider.disabled = s.auto_exposure; // the camera chooses the exposure itself
+    exposure_slider.disabled = s.auto_exposure; // auto exposure chooses it (CameraInterface._auto_exposure_loop)
     show_slider_values();
     picture_note.textContent = '';
 }
 function show_slider_values()
 {
-    exposure_value.textContent = auto_exposure_switch.checked ? 'auto' : exposure_slider.value + ' ms';
+    exposure_value.textContent = !auto_exposure_switch.checked ? exposure_slider.value + ' ms' :
+        auto_exposure_ms == null ? 'auto' : 'auto (' + auto_exposure_ms + ' ms now)';
+    min_fps_value.textContent = min_fps_slider.value + ' fps';
     gamma_value.textContent = gamma_slider.value;
     brightness_value.textContent = brightness_slider.value;
 }

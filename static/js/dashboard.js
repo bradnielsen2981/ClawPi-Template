@@ -1,4 +1,4 @@
-/* The Dashboard's own cards: movement, the SLAM map, the sensors and the voice badge in the header.
+/* The Dashboard's own cards: movement, the SLAM map, and the sensors (the Voice Agent card is voice_card.js).
    Loading the robot, the camera and detection are in robot_common.js (loaded first). */
 
 //---MOVEMENT-------------------------------------------------------------------------
@@ -107,24 +107,5 @@ on_robot_shown(function () {
 });
 on_robot_hidden(function () { mapfeed.innerHTML = ' '; show_map_status('off'); });
 add_poller(poll_map_status, 2000);
-
-//---VOICE BADGE------------------------------------------------------------------------
-// The Voice Agent card is on the Configure Robot page; the header badge shows what it is doing
-async function poll_voice_badge()
-{
-    try {
-        var response = await fetch('/voice_status');
-        var reply = await response.json();
-        if (!reply.loaded) { return; }
-        var state = !reply.available ? 'unavailable' : (reply.listening ? reply.state : 'off');
-        voice_badge_text.textContent = 'voice ' + state;
-        voice_badge.className = 'badge text-decoration-none ' + (!reply.listening ? 'text-bg-secondary' :
-            (state == 'listening' || state == 'understanding' || state == 'thinking') ? 'text-bg-success' : 'text-bg-info');
-    } catch (error) { }
-}
-add_poller(poll_voice_badge, 2000);
-on_robot_shown(function () { voice_badge.style.display = ''; });
-on_robot_hidden(function () { voice_badge.style.display = 'none'; voice_badge_text.textContent = 'voice off'; });
-
 //---START----------------------------------------------------------------------------
 start_page();

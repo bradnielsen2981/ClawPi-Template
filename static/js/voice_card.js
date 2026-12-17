@@ -1,5 +1,6 @@
-/* The Voice Agent card (Configure Robot page): listening, the transcript, typed commands, the language model
-   ("Brain") and the Piper voice and speaker volume. Needs robot_common.js. */
+/* The Voice Agent card (Dashboard and Configure Robot page): listening and the voice on and off, the microphone,
+   the transcript and typed commands. Its settings (Configure Robot page only) are in voice_settings.js.
+   Needs robot_common.js. */
 
 //---VOICE AGENT CARD-----------------------------------------------------------------
 // The button turns listening on and off. Everything heard appears in the box as soon as it is understood,
@@ -18,6 +19,29 @@ function show_voice_status(listening, state)
     voice_toggle_button.setAttribute('aria-label', label);
     voice_toggle_button.title = label;
 }
+
+// The Voice button turns the robot's voice and sounds on and off (both start off when the robot loads)
+var speaker_on = false, speaker_busy = false;
+function show_speaker(on)
+{
+    speaker_on = on;
+    var label = on ? "Turn the robot's voice and sounds off" : "Turn the robot's voice and sounds on";
+    speaker_toggle_button.innerHTML = '<i class="fa-solid ' + (on ? 'fa-volume-high' : 'fa-volume-xmark') +
+                                      '" aria-hidden="true"></i> ' + (on ? 'Voice on' : 'Voice off');
+    speaker_toggle_button.className = 'btn ' + (on ? 'btn-outline-primary' : 'btn-outline-secondary');
+    speaker_toggle_button.setAttribute('aria-pressed', on ? 'true' : 'false');
+    speaker_toggle_button.setAttribute('aria-label', on ? 'Turn the voice off' : 'Turn the voice on');
+    speaker_toggle_button.title = label;
+}
+speaker_toggle_button.onclick = async function () {
+    if (robot_loaded != 1 || speaker_busy) { return; }
+    speaker_busy = true;
+    speaker_toggle_button.disabled = true;
+    var reply = await post('/set_speaker', { on: !speaker_on });
+    speaker_busy = false;
+    speaker_toggle_button.disabled = false;
+    if (reply && typeof reply.speaker_on == 'boolean') { show_speaker(reply.speaker_on); }
+};
 
 voice_toggle_button.onclick = async function () {
     if (robot_loaded != 1 || voice_busy) { return; }
@@ -57,7 +81,7 @@ type_command_form.onsubmit = async function (event) {
     var text = type_command_input.value.trim();
     if (robot_loaded != 1 || !text) { return; }
     type_command_button.disabled = true;
-    var reply = await post('/type_command', { text: text, speak: type_command_speak.checked });
+    var reply = await post('/type_command', { text: text, speak: true }); // only heard if the voice is on
     type_command_button.disabled = false;
     if (reply.message == 'sent') {
         type_command_input.value = '';
@@ -78,10 +102,11 @@ async function poll_voice_status(with_backends)
         if (!reply.loaded) { return; }
         if (!reply.available) {
             show_voice_status(false, 'unavailable');
-            voice_toggle_button.disabled = true;
+            voice_toggle_button.disabled = speaker_toggle_button.disabled = true;
             return;
         }
         show_voice_status(reply.listening, reply.state);
+        if (!speaker_busy) { show_speaker(!!reply.speaker_on); }
         // Loudness: about 3000 is ordinary speech close to the microphone
         if (!mic_monitor) { voice_level.style.width = (reply.listening ? Math.min(100, reply.sound_level / 30) : 0) + '%'; }
         // The red line: speech quieter than this is ignored (the voice agent's min_command_level)
@@ -157,146 +182,5 @@ function show_mic_monitor(on)
 }
 mic_monitor_button.onclick = function () { if (mic_monitor) { stop_mic_monitor(); } else { start_mic_monitor(); } };
 
-//---BRAIN (in the Voice Agent card)---------------------------------------------------
-// The language model and its API key, and the speech engines. A saved key is never sent back to the page: the box
-// shows only its first and last few characters as a hint. Leave the box empty to keep the saved key.
-var llm_settings = null;
-function fill_select(select, options, chosen)
-{
-    select.innerHTML = Object.keys(options).map(function (value) {
-        return '<option value="' + escape_html(value) + '"' + (value == chosen ? ' selected' : '') + '>' +
-               escape_html(options[value]) + '</option>';
-    }).join('');
-}
-function show_provider(name)
-{
-    var p = llm_settings.providers[name];
-    llm_model_row.style.display = (name == 'keywords') ? 'none' : '';
-    llm_key_row.style.display = p.needs_key ? '' : 'none';
-    llm_model.value = p.model;
-    llm_model_list.innerHTML = p.models.map(function (m) { return '<option value="' + escape_html(m) + '">'; }).join('');
-    llm_api_key.value = '';
-    llm_api_key.placeholder = p.key_saved ? 'saved: ' + p.key_hint + ' (type a new key to replace it)' : 'paste your API key';
-    llm_clear_key.disabled = !p.key_saved;
-    llm_key_link.href = p.key_url || '#';
-    llm_key_link.style.display = p.key_url ? '' : 'none';
-}
-function show_llm_settings(settings)
-{
-    llm_settings = settings;
-    var names = {};
-    Object.keys(settings.providers).forEach(function (k) { names[k] = settings.providers[k].name; });
-    fill_select(llm_provider, names, settings.provider);
-    show_provider(settings.provider);
-    fill_select(stt_engine, settings.speech_to_text_options, settings.speech_to_text);
-    fill_select(voice_engine, settings.voice_options, settings.voice);
-    stop_word_switch.checked = settings.stop_word;
-    var b = settings.backends;
-    llm_note.textContent = 'In use: understanding ' + b.understanding + ' · speech to text ' + b.speech_to_text +
-                           ' · voice ' + b.voice;
-}
-async function load_llm_settings()
-{
-    try {
-        var response = await fetch('/llm_settings');
-        var reply = await response.json();
-        if (reply.loaded && reply.available) { show_llm_settings(reply.settings); }
-        else if (reply.loaded) { llm_note.textContent = 'The voice agent is not running.'; }
-    } catch (error) { }
-}
-async function send_llm_settings(fields)
-{
-    var reply = await post('/set_llm_settings', fields);
-    if (reply && reply.settings) { show_llm_settings(reply.settings); }
-    else if (reply) { llm_note.textContent = reply.message; }
-    return reply;
-}
-llm_provider.onchange = function () { show_provider(llm_provider.value); llm_note.textContent = 'Press Save to use it.'; };
-llm_form.onsubmit = async function (event) {
-    event.preventDefault();
-    llm_save.disabled = true;
-    var fields = { provider: llm_provider.value, model: llm_model.value };
-    if (llm_api_key.value.trim()) { fields.api_key = llm_api_key.value.trim(); }
-    var reply = await send_llm_settings(fields);
-    llm_save.disabled = false;
-    if (reply && reply.settings) { llm_note.textContent = 'Saved. ' + llm_note.textContent; }
-};
-llm_clear_key.onclick = async function () {
-    if (!confirm('Remove the saved API key for ' + llm_settings.providers[llm_provider.value].name + '?')) { return; }
-    await send_llm_settings({ provider: llm_provider.value, clear_key: 'true' });
-};
-llm_test.onclick = async function () {
-    llm_test.disabled = true;
-    llm_note.textContent = 'Asking the language model...';
-    var reply = await post('/test_llm', {});
-    llm_test.disabled = false;
-    llm_note.textContent = reply.ok ? 'OK (' + reply.seconds + ' s, ' + reply.model + '): "' + reply.message + '"'
-                                    : 'Failed: ' + reply.message;
-};
-stt_engine.onchange = function () { send_llm_settings({ speech_to_text: stt_engine.value }); };
-voice_engine.onchange = function () { send_llm_settings({ voice: voice_engine.value }); };
-stop_word_switch.onchange = function () { send_llm_settings({ stop_word: stop_word_switch.checked }); };
-
-//---VOICE AND VOLUME (in the Voice Agent card)---------------------------------------
-// The dropdown lists the Piper voices installed on the robot. "Say" speaks the test phrase with the chosen voice
-// (always with Piper, even if an OpenAI key is set). The slider sets the WonderEcho speaker volume.
-async function load_voice_settings()
-{
-    try {
-        var response = await fetch('/voice_settings');
-        var reply = await response.json();
-        if (!reply.loaded) { return; }
-        if (!reply.available) {
-            piper_voice_select.innerHTML = '<option value="">voice agent not running</option>';
-            piper_voice_select.disabled = test_phrase_button.disabled = true;
-            return;
-        }
-        if (!reply.voices.length) {
-            piper_voice_select.innerHTML = '<option value="">no Piper voices installed</option>';
-        } else {
-            piper_voice_select.innerHTML = reply.voices.map(function (v) {
-                var label = v.speaker + ' - ' + v.accent + (v.quality ? ' (' + v.quality + ')' : '');
-                return '<option value="' + escape_html(v.name) + '"' + (v.name == reply.voice ? ' selected' : '') + '>' +
-                       escape_html(label) + '</option>';
-            }).join('');
-        }
-        if (reply.volume !== null && reply.volume !== undefined) { show_volume(reply.volume); }
-        voice_settings_note.textContent = (reply.voices.length < 2)
-            ? 'Add more voices with: python3 -m piper.download_voices --download-dir ~/.local/share/piper en_US-lessac-medium'
-            : 'The robot speaks with this voice when "Speak with" is set to Piper.';
-    } catch (error) { }
-}
-
-piper_voice_select.onchange = async function () {
-    if (!piper_voice_select.value) { return; }
-    var reply = await post('/set_piper_voice', { voice: piper_voice_select.value });
-    if (reply && reply.message != 'voice changed') { voice_settings_note.textContent = reply.message; }
-};
-
-test_phrase_form.onsubmit = async function (event) {
-    event.preventDefault();
-    if (robot_loaded != 1 || !test_phrase_input.value.trim()) { return; }
-    test_phrase_button.disabled = true;
-    await post('/say_test_phrase', { text: test_phrase_input.value, voice: piper_voice_select.value });
-    test_phrase_button.disabled = false;
-};
-
-function show_volume(volume)
-{
-    volume_slider.value = volume;
-    volume_value.textContent = volume + '%';
-}
-var volume_timer = null;
-volume_slider.oninput = function () {
-    volume_value.textContent = volume_slider.value + '%';
-    // Send it once the slider has stopped moving for a moment, not for every step
-    clearTimeout(volume_timer);
-    volume_timer = setTimeout(async function () {
-        var reply = await post('/set_volume', { volume: volume_slider.value });
-        if (reply && typeof reply.volume == 'number') { show_volume(reply.volume); }
-    }, 150);
-};
-
-on_robot_shown(function () { load_voice_settings(); load_llm_settings(); });
-on_robot_hidden(function () { show_voice_status(false, 'off'); stop_mic_monitor(); });
+on_robot_hidden(function () { show_voice_status(false, 'off'); show_speaker(false); stop_mic_monitor(); });
 add_poller(poll_voice_status, 1000);
