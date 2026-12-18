@@ -11,6 +11,7 @@
             <div class="col-md-6 config-stack">
                 <div class="d-flex flex-wrap align-items-center gap-2">
                     <select id="lab_colour_select" class="form-select form-select-sm w-auto flex-grow-1" aria-label="Colour to calibrate"></select>
+                    <span id="lab_swatch" class="lab-swatch" role="img" aria-label="What the colour looks like" hidden></span>
                     <button id="lab_delete_button" type="button" class="btn btn-sm btn-outline-danger" title="Delete this colour">
                         <i class="fa-solid fa-trash" aria-hidden="true"></i>
                     </button>
@@ -25,7 +26,7 @@
                     <span class="d-flex small mb-1">Camera mask<span id="lab_match" class="ms-auto text-body-secondary" aria-live="polite"></span></span>
                     <div id="maskframe" class="video-frame lab-pick-target" title="White = counts as this colour"> </div>
                 </div>
-                <p class="config-help">White is what counts as the colour. Aim for the object white and everything else black.</p>
+                <p class="config-help">White shows what counts as this colour</p>
             </div>
 
             <!-- The range: pick it from the picture, then fine tune it -->
@@ -37,15 +38,18 @@
                     </div>
                     <label for="lab_tolerance" class="d-flex">Tolerance<span id="lab_tolerance_value" class="ms-auto text-body-secondary">20</span></label>
                     <input id="lab_tolerance" type="range" class="form-range" min="0" max="60" step="1" value="20">
-                    <p class="config-help">How much wider than the picked spot the range is. Lightness (L) is widened three times as much, for changes in lighting.</p>
+                    <p class="config-help">Higher = more shades count as this colour</p>
                 </div>
-                {% for ch, label in [('l', 'L (dark to light)'), ('a', 'a (green to red)'), ('b', 'b (blue to yellow)')] %}
+                {% for ch, label in [('l', 'L (dark to light)'), ('a', 'A (green to red)'), ('b', 'B (blue to yellow)')] %}
                 <div class="lab-channel">
                     <span class="d-flex">{{ label }}<span id="lab_{{ ch }}_value" class="ms-auto text-body-secondary">-</span></span>
-                    <input id="lab_{{ ch }}_min" type="range" class="form-range lab-slider" min="0" max="255" step="1" value="0"
-                           data-channel="{{ loop.index0 }}" data-end="min" aria-label="{{ label }} minimum">
-                    <input id="lab_{{ ch }}_max" type="range" class="form-range lab-slider" min="0" max="255" step="1" value="255"
-                           data-channel="{{ loop.index0 }}" data-end="max" aria-label="{{ label }} maximum">
+                    {# One track with two handles: the low and high ends of the range. The colours outside it are dimmed. #}
+                    <div id="lab_{{ ch }}_dual" class="lab-dual lab-dual-{{ ch }}" style="--lo: 0%; --hi: 100%">
+                        <input id="lab_{{ ch }}_min" type="range" class="form-range lab-slider" min="0" max="255" step="1" value="0"
+                               data-channel="{{ loop.index0 }}" data-end="min" aria-label="{{ label }} lowest">
+                        <input id="lab_{{ ch }}_max" type="range" class="form-range lab-slider" min="0" max="255" step="1" value="255"
+                               data-channel="{{ loop.index0 }}" data-end="max" aria-label="{{ label }} highest">
+                    </div>
                 </div>
                 {% endfor %}
                 <div class="d-flex flex-wrap gap-2">

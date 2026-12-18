@@ -47,6 +47,9 @@ function show_lab_values()
     LAB_CHANNELS.forEach(function (ch) {
         var low = document.getElementById('lab_' + ch + '_min').value, high = document.getElementById('lab_' + ch + '_max').value;
         document.getElementById('lab_' + ch + '_value').textContent = low + ' - ' + high;
+        var dual = document.getElementById('lab_' + ch + '_dual'); // shade the chosen part of the track
+        dual.style.setProperty('--lo', (100 * low / 255) + '%');
+        dual.style.setProperty('--hi', (100 * high / 255) + '%');
     });
 }
 
@@ -90,14 +93,14 @@ async function mask_loop(id)
                 var colour = lab_colour();
                 var response = await fetch('/maskpicture?colour=' + encodeURIComponent(colour) + '&t=' + Date.now());
                 if (mask_loop_id != id) { break; }
-                if (response.status == 200) { show_mask(await response.blob(), Number(response.headers.get('X-Match')), colour); }
+                if (response.status == 200) { show_mask(await response.blob(), Number(response.headers.get('X-Match')), colour, response.headers.get('X-Swatch')); }
             } catch (error) { }
         }
         await new Promise(function (resolve) { setTimeout(resolve, MASK_INTERVAL_MS); });
     }
     if (mask_loop_id == id) { mask_loop_id = 0; }
 }
-function show_mask(blob, matched, colour)
+function show_mask(blob, matched, colour, swatch)
 {
     var img = maskframe.querySelector('img');
     if (!img) {
@@ -108,13 +111,22 @@ function show_mask(blob, matched, colour)
     mask_url = URL.createObjectURL(blob);
     img.src = mask_url;
     if (old) { URL.revokeObjectURL(old); }
-    lab_match.textContent = isNaN(matched) ? '' : Math.round(matched * 100) + '% of the picture is ' + colour.replace(/_/g, ' ');
+    var name = colour.replace(/_/g, ' ');
+    lab_match.textContent = isNaN(matched) ? '' : Math.round(matched * 100) + '% of the picture is ' + name;
+    show_swatch(swatch, matched > 0 ? 'What ' + name + ' looks like to the camera now' : 'Middle of the ' + name + ' range (nothing matches now)');
+}
+function show_swatch(colour, title)
+{
+    lab_swatch.hidden = !colour;
+    lab_swatch.style.background = colour || '';
+    lab_swatch.title = colour ? title : '';
 }
 function stop_mask_stream()
 {
     mask_loop_id = 0;
     maskframe.innerHTML = ' ';
     lab_match.textContent = '';
+    show_swatch(null);
     if (mask_url) { URL.revokeObjectURL(mask_url); mask_url = null; }
 }
 

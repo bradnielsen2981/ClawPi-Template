@@ -62,7 +62,7 @@ class PoseDetector(Detector):
         self.landmarker = None
         self.model_path = None
         self.num_poses = 1               # Most people to look for. The model is most reliable with one person.
-        self.confidence_level = 0.5      # Minimum score (0-1) to find a person
+        self.confidence_level = 0.6      # Minimum score (0-1) to find a person
         self.visibility_threshold = 0.5  # Landmarks less visible than this (0-1) are ignored for gestures and drawing
         self.watch_gestures = list(GESTURES) # Gestures to report (see GESTURES). People are always found.
         self.framerate = 0.0

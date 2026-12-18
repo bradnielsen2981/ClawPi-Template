@@ -49,7 +49,7 @@ class HandDetector(Detector):
         self.recognizer = None
         self.model_path = None
         self.num_hands = 2                # Most hands to look for
-        self.confidence_level = 0.5       # Minimum score (0-1) to find a hand
+        self.confidence_level = 0.6       # Minimum score (0-1) to find a hand
         self.gesture_confidence = 0.6     # Minimum score (0-1) to report a hand's gesture
         self.watch_gestures = list(GESTURES) # Gestures to report (see GESTURES). Hands are always found.
         self.framerate = 0.0

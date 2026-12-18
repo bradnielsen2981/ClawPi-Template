@@ -49,7 +49,7 @@ class ExpressionDetector(Detector):
         self.landmarker = None
         self.model_path = None
         self.num_faces = 1                # Most faces to look for. One is fastest.
-        self.confidence_level = 0.5       # Minimum score (0-1) to find a face
+        self.confidence_level = 0.6       # Minimum score (0-1) to find a face
         self.thresholds = dict(THRESHOLDS)
         self.watch_expressions = list(EXPRESSIONS) # Expressions to report (see EXPRESSIONS). Faces are always found.
         self.framerate = 0.0

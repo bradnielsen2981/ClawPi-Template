@@ -18,7 +18,7 @@ class FaceDetector(Detector):
     def __init__(self, camera):
         super().__init__(camera)
         self.detector = None
-        self.confidence_level = 0.5 # Minimum score (0-1) to count as a face
+        self.confidence_level = 0.6 # Minimum score (0-1) to count as a face
         self.full_range = False     # False: faces within about 2 m (more reliable). True: up to about 5 m.
 
     def prepare(self):

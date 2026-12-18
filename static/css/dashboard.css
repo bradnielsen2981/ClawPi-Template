@@ -80,8 +80,25 @@
 .data-chip.chip-found { background: #12352b; border-color: #1f6b52; color: #c6f6e1; }
 .data-chip.chip-gesture { background: #3a2e0c; border-color: #8a6a12; color: #fde9a8; }
 
-.raw-data summary { cursor: pointer; font-size: 0.85rem; color: var(--bs-secondary-color); }
+.raw-data summary { cursor: pointer; font-size: 1rem; color: var(--bs-secondary-color); }
+/* Collapsible headings draw their own arrow in a fixed-width slot (the browser's own arrow has no set width), so the
+   setting names and sliders under them can be indented by exactly the arrow's width (--section-indent) */
+:root { --section-indent: 1.1rem; }
+.raw-data > summary, .picture-settings > summary { list-style: none; }
+.raw-data > summary::-webkit-details-marker, .picture-settings > summary::-webkit-details-marker { display: none; }
+.raw-data > summary::before, .picture-settings > summary::before {
+    content: "\25B6"; /* right-pointing triangle; pointing down while open */
+    display: inline-block;
+    width: var(--section-indent);
+    font-size: 0.7em;
+    vertical-align: 0.12em;
+}
+.raw-data[open] > summary::before, .picture-settings[open] > summary::before { content: "\25BC"; }
 #detection_data { margin-top: 0.25rem; }
+/* "No detection running.": like helper text, indented to line up after the Detection Data arrow */
+#detection_data > p.text-body-secondary { font-size: 0.9rem; font-style: italic; padding-left: var(--section-indent); }
+/* The short explanation at the top of Picture and Framerate Settings */
+.picture-intro { font-size: 0.9rem; font-style: italic; }
 .raw-data pre {
     max-height: 16rem;
     margin: 0.5rem 0 0;
@@ -93,7 +110,10 @@
 }
 
 /* Picture and Framerate Settings card (config page), and the collapsible groups in the settings cards */
-.picture-settings summary { cursor: pointer; font-size: 0.9rem; color: var(--bs-secondary-color); }
+.picture-settings summary { cursor: pointer; font-size: 1rem; color: var(--bs-secondary-color); }
+/* Every collapsible heading (Detection Data, the detector groups, Language Processing...): white while open or pointed at */
+.picture-settings summary:hover, .raw-data summary:hover,
+.picture-settings[open] > summary, .raw-data[open] > summary { color: #fff; }
 .picture-settings .form-range { margin-bottom: 0.4rem; }
 
 /* Settings cards on the config page (rows of the config table). Same spacing scale as the voice agent card. */
@@ -104,12 +124,35 @@
 .config-divider { margin: 1rem 0 0.75rem; }
 .config-divider + .control-heading { margin-bottom: calc(0.75rem + 2px); }
 .config-group[open] > summary { margin-bottom: 0.75rem; }
-/* Config page: the collapsible sections (Line, Colour, Brain...) and the settings in them at full size */
-#config_page .picture-settings summary, #config_page .raw-data summary { font-size: 1rem; }
-#config_page .picture-settings summary:hover, #config_page .raw-data summary:hover { color: #fff; }
-#config_page .config-setting label, #config_page .picture-settings .small,
-#config_page .picture-settings .form-label { font-size: 1rem; }
+/* Config page: setting names a little smaller than the headings, and they and their sliders indented by the width
+   of a heading's arrow. A switch is indented as a whole, so the gap between it and its name stays the same. */
+#config_page .config-setting label:not(.form-check-label),
+#config_page details.picture-settings label.small:not(.form-check-label),
+#config_page details.picture-settings .form-label,
+#config_page #colour_card label:not(.form-check-label),
+#config_page #colour_card .lab-channel > span { font-size: 0.9rem; padding-left: var(--section-indent); color: var(--app-setting-name); }
+#config_page .config-setting .form-check, #config_page details.picture-settings .form-check,
+#config_page #colour_card .form-check { margin-left: var(--section-indent); }
+#config_page .config-setting .form-control, #config_page .config-setting .form-select, /* text boxes, e.g. Robot name */
+#config_page .config-setting .form-range, #config_page details.picture-settings .form-range,
+#config_page #colour_card .form-range { margin-left: var(--section-indent); width: calc(100% - var(--section-indent)); }
+#config_page .form-check-label { font-size: 0.9rem; color: var(--app-setting-name); }
+/* Voice Agent card sections: boxes, dropdowns, key/test-phrase groups and the Save/Test buttons, indented the same.
+   The speaker volume row (icons either side of its slider) is indented as a whole instead of its slider. */
+#config_page .voice-details .voice-stack > div > .form-control,
+#config_page .voice-details .form-select,
+#config_page .voice-details .input-group,
+#config_page .voice-details #llm_form > .d-flex,
+#config_page .voice-details .voice-stack > div > .d-flex.align-items-center {
+    margin-left: var(--section-indent);
+    width: calc(100% - var(--section-indent));
+}
+#config_page .voice-details .d-flex.align-items-center > .form-range { margin-left: 0; width: auto; flex: 1; }
+#config_page { --app-setting-name: #ced4da; } /* light grey: quieter than the white headings */
 #config_page .config-help { font-size: 0.9rem; }
+/* Helper text under a setting: indented like the setting and in italics. Not the status notes (#lab_note, and the
+   voice card's notes without mb-0), which report what just happened. */
+#config_page .config-help:not(#lab_note), #config_page .voice-note.mb-0 { padding-left: var(--section-indent); font-style: italic; }
 .config-setting label { margin-bottom: 0.25rem; }
 /* Colour Calibration card: click the camera picture (or the preview) to pick a colour */
 .lab-pick-target.picking, .lab-pick-target.picking .videofeed { cursor: crosshair; }
@@ -199,3 +242,40 @@
 .map-frame { aspect-ratio: 1 / 1; }
 .map-frame::before { content: "Map off"; }
 .map-frame .videofeed { background: #cdcdcd; }
+
+/* Colour Calibration: a square showing what the chosen colour looks like to the camera */
+.lab-swatch {
+    flex: 0 0 auto;
+    width: 1.9rem;
+    height: 1.9rem;
+    align-self: center;
+    border: 1px solid var(--app-card-border, rgba(255, 255, 255, 0.3));
+    border-radius: 0.25rem;
+}
+.lab-swatch[hidden] { display: none; }
+
+/* Voice card: which speech-to-text, language model and text-to-speech are in use, one per line */
+.voice-backend { display: block; }
+.voice-backend-label { color: var(--app-setting-name, #ced4da); }
+
+/* Colour Calibration: L, A and B each have one track with two handles (two range inputs stacked on top of each other).
+   Only the handles take clicks. The track shows the channel's colours, dimmed outside the chosen range (--lo to --hi). */
+.lab-dual { position: relative; height: 1.5rem; }
+#config_page #colour_card .lab-dual { margin-left: var(--section-indent); }
+.lab-dual::before { /* inset by half a handle, so the percentages line up with the handle centres */
+    content: ""; position: absolute; left: 0.5rem; right: 0.5rem; top: 50%; height: 0.5rem; transform: translateY(-50%);
+    border-radius: 1rem; border: 1px solid var(--app-card-border, rgba(255, 255, 255, 0.3));
+    background: linear-gradient(to right, rgba(0, 0, 0, 0.7) var(--lo), transparent var(--lo), transparent var(--hi), rgba(0, 0, 0, 0.7) var(--hi)),
+                var(--lab-track);
+}
+.lab-dual-l { --lab-track: linear-gradient(to right, #000, #fff); }
+.lab-dual-a { --lab-track: linear-gradient(to right, #00a060, #888, #e0206a); }
+.lab-dual-b { --lab-track: linear-gradient(to right, #2060ff, #888, #f0d020); }
+#config_page #colour_card .lab-dual .form-range, .lab-dual .form-range {
+    position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; background: transparent; pointer-events: none;
+}
+.lab-dual .form-range::-webkit-slider-runnable-track { background: transparent; }
+.lab-dual .form-range::-moz-range-track { background: transparent; }
+.lab-dual .form-range::-webkit-slider-thumb { pointer-events: auto; }
+.lab-dual .form-range::-moz-range-thumb { pointer-events: auto; }
+.lab-dual:has(.form-range:disabled) { opacity: 0.5; }

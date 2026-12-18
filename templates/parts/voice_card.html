@@ -1,6 +1,6 @@
 {# The Voice Agent card (static/js/voice_card.js). On the Dashboard it is just listening, the voice, the mic and the
-   transcript; the Configure Robot page includes it with voice_settings=true to add the Brain and Voice and volume
-   settings (static/js/voice_settings.js). #}
+   transcript; the Configure Robot page includes it with voice_settings=true to add the Large Language Model, Speech to
+   Text, Text to Speech and Volume settings (static/js/voice_settings.js). #}
 <!-- Voice agent: turn listening and the voice on and off, see what it has heard, type a command -->
 <div id="voice_card" class="card">
     <div class="card-header d-flex align-items-center gap-2">
@@ -42,12 +42,12 @@
                 </button>
             </div>
         </form>
-        <p id="voice_backends" class="voice-note"></p>
+        <p id="voice_backends" class="voice-note" {% if voice_settings %}hidden{% endif %}></p>
         {% if voice_settings %}
 
-        <!-- Brain: the language model that understands what is said, its API key, and the speech engines -->
-        <details id="brain_settings" class="picture-settings voice-details">
-            <summary>Brain</summary>
+        <!-- Large Language Model: the language model that understands what is said, and its API key -->
+        <details id="language_settings" class="picture-settings voice-details">
+            <summary>Large Language Model</summary>
             <div class="voice-stack">
                 <form id="llm_form" class="voice-stack" autocomplete="off">
                     <div>
@@ -80,25 +80,58 @@
                     </div>
                 </form>
                 <p id="llm_note" class="voice-note" aria-live="polite"></p>
+                {# Saved in the config table (voice.llm_timeout), like the other voice-config-slider sliders #}
+                <div>
+                    <label for="llm_timeout_slider" class="form-label small mb-1 d-flex">
+                        <span>Language model timeout</span><span id="llm_timeout_value" class="ms-auto text-body-secondary">-</span>
+                    </label>
+                    <input id="llm_timeout_slider" type="range" class="form-range voice-config-slider" min="2" max="30" step="1" value="8"
+                           data-key="voice.llm_timeout" data-unit=" s">
+                    <p class="voice-note mb-0">Wait this long for the AI, then use keywords</p>
+                </div>
+            </div>
+        </details>
+
+        <!-- Speech to Text: turning what is heard into words, and when speech counts as a command -->
+        <details id="speech_settings" class="picture-settings voice-details">
+            <summary>Speech to Text</summary>
+            <div class="voice-stack">
                 <div>
                     <label for="stt_engine" class="form-label small mb-1">Speech to text</label>
                     <select id="stt_engine" class="form-select form-select-sm"></select>
                 </div>
+                {# Speech quieter than this is ignored as background chatter: the red line on the Mic bar #}
                 <div>
-                    <label for="voice_engine" class="form-label small mb-1">Speak with</label>
-                    <select id="voice_engine" class="form-select form-select-sm"></select>
+                    <label for="min_command_slider" class="form-label small mb-1 d-flex">
+                        <span>Quietest command (the red line on the Mic bar)</span><span id="min_command_value" class="ms-auto text-body-secondary">-</span>
+                    </label>
+                    <input id="min_command_slider" type="range" class="form-range" min="0" max="1500" step="50" value="450">
+                    <p class="voice-note mb-0">Quieter speech is ignored (normal talking is 600-1000)</p>
+                </div>
+                <div>
+                    <label for="silence_slider" class="form-label small mb-1 d-flex">
+                        <span>Pause that ends a sentence</span><span id="silence_value" class="ms-auto text-body-secondary">-</span>
+                    </label>
+                    <input id="silence_slider" type="range" class="form-range voice-config-slider" min="0.4" max="3" step="0.1" value="1"
+                           data-key="voice.silence_seconds" data-unit=" s">
+                    <p class="voice-note mb-0">Longer lets you pause while you speak</p>
                 </div>
                 <div class="form-check form-switch mb-0">
                     <input id="stop_word_switch" class="form-check-input" type="checkbox" role="switch">
                     <label class="form-check-label small" for="stop_word_switch">Hear "stop" without "Hello Hiwonder" (while the robot is busy)</label>
                 </div>
+                <p id="speech_settings_note" class="voice-note" aria-live="polite"></p>
             </div>
         </details>
 
-        <!-- Voice and volume: pick a Piper voice, try it out with a test phrase, and set the speaker volume -->
-        <details id="voice_volume_settings" class="picture-settings voice-details">
-            <summary>Voice and volume</summary>
+        <!-- Text to Speech: what the robot speaks with, the Piper voice, and a test phrase to try it -->
+        <details id="voice_section_settings" class="picture-settings voice-details">
+            <summary>Text to Speech</summary>
             <div class="voice-stack">
+                <div>
+                    <label for="voice_engine" class="form-label small mb-1">Speak with</label>
+                    <select id="voice_engine" class="form-select form-select-sm"></select>
+                </div>
                 <div>
                     <label for="piper_voice_select" class="form-label small mb-1">Piper voice</label>
                     <select id="piper_voice_select" class="form-select form-select-sm" aria-label="Piper voice">
@@ -112,9 +145,17 @@
                         <i class="fa-solid fa-volume-high" aria-hidden="true"></i> Say
                     </button>
                 </form>
+                <p id="voice_settings_note" class="voice-note"></p>
+            </div>
+        </details>
+
+        <!-- Volume: the speaker as a whole, then voice, sounds and music on their own (voice.*_volume) -->
+        <details id="volume_settings" class="picture-settings voice-details">
+            <summary>Volume</summary>
+            <div class="voice-stack">
                 <div>
                     <label for="volume_slider" class="form-label small mb-1 d-flex">
-                        <span>Speaker volume</span><span id="volume_value" class="ms-auto text-body-secondary">-</span>
+                        <span>Speaker (everything)</span><span id="volume_value" class="ms-auto text-body-secondary">-</span>
                     </label>
                     <div class="d-flex align-items-center gap-2">
                         <i class="fa-solid fa-volume-low text-body-secondary" aria-hidden="true"></i>
@@ -122,15 +163,31 @@
                         <i class="fa-solid fa-volume-high text-body-secondary" aria-hidden="true"></i>
                     </div>
                 </div>
-                {# Speech quieter than this is ignored as background chatter: the red line on the Mic bar #}
                 <div>
-                    <label for="min_command_slider" class="form-label small mb-1 d-flex">
-                        <span>Quietest command (the red line on the Mic bar)</span><span id="min_command_value" class="ms-auto text-body-secondary">-</span>
+                    <label for="voice_volume_slider" class="form-label small mb-1 d-flex">
+                        <span>Voice</span><span id="voice_volume_value" class="ms-auto text-body-secondary">-</span>
                     </label>
-                    <input id="min_command_slider" type="range" class="form-range" min="0" max="1500" step="50" value="450">
-                    <p class="voice-note mb-0">Quieter speech is ignored. Quiet room about 220, normal speech about 600-1000.</p>
+                    <input id="voice_volume_slider" type="range" class="form-range voice-config-slider" min="0" max="100" step="5" value="100"
+                           data-key="voice.voice_volume" data-unit="%">
+                    <p class="voice-note mb-0">How loud the robot speaks</p>
                 </div>
-                <p id="voice_settings_note" class="voice-note"></p>
+                <div>
+                    <label for="sound_volume_slider" class="form-label small mb-1 d-flex">
+                        <span>Sounds</span><span id="sound_volume_value" class="ms-auto text-body-secondary">-</span>
+                    </label>
+                    <input id="sound_volume_slider" type="range" class="form-range voice-config-slider" min="0" max="100" step="5" value="100"
+                           data-key="voice.sound_volume" data-unit="%">
+                    <p class="voice-note mb-0">Beeps and other sound effects</p>
+                </div>
+                <div>
+                    <label for="music_volume_slider" class="form-label small mb-1 d-flex">
+                        <span>Music</span><span id="music_volume_value" class="ms-auto text-body-secondary">-</span>
+                    </label>
+                    <input id="music_volume_slider" type="range" class="form-range voice-config-slider" min="0" max="100" step="5" value="100"
+                           data-key="voice.music_volume" data-unit="%">
+                    <p class="voice-note mb-0">Songs played with play_music()</p>
+                </div>
+                <p id="volume_settings_note" class="voice-note" aria-live="polite"></p>
             </div>
         </details>
         {% endif %}

@@ -164,7 +164,9 @@ def mask_picture(frame, lab_range, view='mask'):
                     everything that isn't the colour greyed out.
 
     Returns:
-        tuple: (BGR picture at PREVIEW_SIZE, fraction of the picture that matches 0-1).
+        tuple: (BGR picture at PREVIEW_SIZE, fraction of the picture that matches 0-1, '#rrggbb' swatch of what
+                the colour looks like: the average of the matching pixels, or the middle of the range if none match,
+                or None with no range).
     """
     small = cv2.resize(frame, PREVIEW_SIZE)
     if lab_range is None:
@@ -177,4 +179,15 @@ def mask_picture(frame, lab_range, view='mask'):
         picture = np.where(mask[:, :, None] > 0, small, grey)
     else:
         picture = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)
-    return picture, float(np.count_nonzero(mask)) / mask.size
+    return picture, float(np.count_nonzero(mask)) / mask.size, swatch_colour(small, mask, lab_range)
+
+def swatch_colour(small, mask, lab_range):
+    """'#rrggbb' of what a colour looks like: the average of the pixels under the mask, or the middle of the range."""
+    if lab_range is None:
+        return None
+    if np.count_nonzero(mask):
+        b, g, r = cv2.mean(small, mask=mask)[:3]
+    else:
+        middle = np.uint8([[[(lo + hi) / 2 for lo, hi in zip(lab_range['min'], lab_range['max'])]]])
+        b, g, r = cv2.cvtColor(middle, cv2.COLOR_LAB2BGR)[0, 0]
+    return '#%02x%02x%02x' % (int(round(r)), int(round(g)), int(round(b)))

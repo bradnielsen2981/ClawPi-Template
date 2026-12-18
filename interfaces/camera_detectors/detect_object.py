@@ -87,7 +87,7 @@ class ObjectDetector(Detector):
         self.model_path = None
         self.model_type = 'detect'  # 'detect' (normal boxes) or 'obb' (rotated boxes), read from the model
         self.labels = []
-        self.confidence_level = 0.5
+        self.confidence_level = 0.6
         self.overlap_threshold = 0.45 # Boxes overlapping more than this are merged (non-maximum suppression)
         self.size = 320             # 320 is about 4x faster than 640, but 640 sees smaller/further objects
         self.framerate = 0.0

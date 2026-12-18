@@ -1,11 +1,11 @@
 {# Picture and frame rate, on the Configure Robot page (static/js/camera_settings.js). Saved as camera.* in the config table. #}
 <!-- Exposure: the camera can only take a frame as fast as its exposure time -->
-<div id="picture_card" class="card robot-only">
+<div id="picture_card" class="card robot-only" {% if not robot_loaded %}style="display:none"{% endif %}>
     <div class="card-header d-flex align-items-center">
         <h2 class="card-title"><i class="fa-solid fa-camera"></i> Picture and Framerate Settings</h2>
     </div>
     <div class="card-body picture-settings">
-        <p class="small text-body-secondary mt-0 mb-2">
+        <p class="picture-intro text-body-secondary mt-0 mb-2">
             Auto exposure brightens the picture while keeping the minimum frame rate; in dim light, raise gamma or lower the minimum.
         </p>
         <div class="d-flex flex-wrap gap-2 mb-3">

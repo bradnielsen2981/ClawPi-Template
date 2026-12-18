@@ -16,6 +16,22 @@ function start_page()
     if (robot_loaded == 1) { show_dashboard(); } else { hide_dashboard(); }
 }
 
+//---COLLAPSIBLE SECTIONS-------------------------------------------------------------
+// Opening a section (a <details>: the detector groups, Large Language Model, Volume...) by clicking its heading closes
+// the other open sections in the same card. Only clicks do this: a page opening one in code (e.g. config.js
+// opening a detector's group when it is turned on) leaves the others alone.
+document.addEventListener('click', function (event) {
+    var summary = event.target.closest('summary');
+    var section = summary && summary.parentElement;
+    if (!section || section.tagName != 'DETAILS' || section.open) { return; } // only when it is about to open
+    var card = section.closest('.card');
+    if (!card) { return; }
+    card.querySelectorAll('details[open]').forEach(function (other) {
+        // not the one being opened, nor a section it sits inside or one inside it
+        if (other !== section && !other.contains(section) && !section.contains(other)) { other.open = false; }
+    });
+});
+
 //---LOAD AND SHUTDOWN THE ROBOT------------------------------------------------------
 // The camera, cards and controls (#dashboard and every .robot-only element) only show once the robot has finished
 // loading. Elements with .robot-off show only while it is not loaded.

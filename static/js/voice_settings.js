@@ -1,7 +1,7 @@
-/* The Voice Agent card's settings, on the Configure Robot page only: the language model ("Brain"), the speech
-   engines, the Piper voice and the speaker volume. Needs robot_common.js and voice_card.js. */
+/* The Voice Agent card's settings, on the Configure Robot page only: Large Language Model (the model and its
+   key), Speech to Text, Text to Speech (engine, Piper voice, test phrase) and Volume. Needs robot_common.js and voice_card.js. */
 
-//---BRAIN (in the Voice Agent card)---------------------------------------------------
+//---LANGUAGE MODEL AND SPEECH ENGINES (Large Language Model, Speech to Text, Text to Speech)---
 // The language model and its API key, and the speech engines. A saved key is never sent back to the page: the box
 // shows only its first and last few characters as a hint. Leave the box empty to keep the saved key.
 var llm_settings = null;
@@ -81,7 +81,7 @@ stt_engine.onchange = function () { send_llm_settings({ speech_to_text: stt_engi
 voice_engine.onchange = function () { send_llm_settings({ voice: voice_engine.value }); };
 stop_word_switch.onchange = function () { send_llm_settings({ stop_word: stop_word_switch.checked }); };
 
-//---VOICE AND VOLUME (in the Voice Agent card)---------------------------------------
+//---VOICE AND VOLUME SECTIONS (in the Voice Agent card)-------------------------------
 // The dropdown lists the Piper voices installed on the robot. "Say" speaks the test phrase with the chosen voice
 // (always with Piper, even if an OpenAI key is set). The slider sets the WonderEcho speaker volume.
 async function load_voice_settings()
@@ -106,6 +106,12 @@ async function load_voice_settings()
         }
         if (reply.volume !== null && reply.volume !== undefined) { show_volume(reply.volume); }
         if (typeof reply.min_command_level == 'number') { show_min_command(reply.min_command_level); }
+        if (typeof reply.silence_seconds == 'number') { show_voice_config(silence_slider, reply.silence_seconds); }
+        if (typeof reply.llm_timeout == 'number') { show_voice_config(llm_timeout_slider, reply.llm_timeout); }
+        ['voice', 'sound', 'music'].forEach(function (kind) {
+            var value = reply[kind + '_volume'];
+            if (typeof value == 'number') { show_voice_config(document.getElementById(kind + '_volume_slider'), value); }
+        });
         voice_settings_note.textContent = (reply.voices.length < 2)
             ? 'Add more voices with: python3 -m piper.download_voices --download-dir ~/.local/share/piper en_US-lessac-medium'
             : 'The robot speaks with this voice when "Speak with" is set to Piper.';
@@ -157,5 +163,25 @@ min_command_slider.oninput = function () {
         if (reply && typeof reply.min_command_level == 'number') { show_min_command(reply.min_command_level); }
     }, 150);
 };
+
+// Pause that ends a sentence and language model timeout: saved in the config table with /set_config (data-key),
+// and the robot applies them to the voice agent straight away (Robot.apply_config)
+function show_voice_config(slider, value)
+{
+    slider.value = value;
+    document.getElementById(slider.id.replace('_slider', '_value')).textContent = value + slider.dataset.unit;
+}
+document.querySelectorAll('.voice-config-slider').forEach(function (slider) {
+    var timer = null;
+    slider.oninput = function () {
+        show_voice_config(slider, slider.value);
+        clearTimeout(timer);
+        timer = setTimeout(async function () {
+            var reply = await post('/set_config', { key: slider.dataset.key, value: slider.value });
+            if (reply && reply.message == 'saved') { show_voice_config(slider, reply.value); }
+            else if (reply) { slider.closest('details').querySelector('p[id$="_note"]').textContent = reply.message; }
+        }, 150);
+    };
+});
 
 on_robot_shown(function () { load_voice_settings(); load_llm_settings(); });

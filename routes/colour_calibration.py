@@ -112,7 +112,7 @@ def revert_lab_colours():
 @bp.route('/maskpicture')
 def maskpicture():
     """/maskpicture?colour=red: a JPEG of the colour detector's mask for that colour, with the fraction of the
-    picture that matches in the X-Match header. 204 if there is no picture."""
+    picture that matches in the X-Match header and what the colour looks like (#rrggbb) in X-Swatch. 204 if there is no picture."""
     robot = get_robot()
     if not is_admin() or not robot:
         return '', 204
@@ -120,11 +120,13 @@ def maskpicture():
     frame = camera.get_rgb_frame()
     if frame is None:
         return '', 204
-    picture, matched = LAB.mask_picture(frame, camera.lab_colours.get(request.args.get('colour', '')), 'mask')
+    picture, matched, swatch = LAB.mask_picture(frame, camera.lab_colours.get(request.args.get('colour', '')), 'mask')
     ok, jpeg = cv2.imencode('.jpg', picture, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
     if not ok:
         return '', 204
     response = Response(jpeg.tobytes(), mimetype='image/jpeg')
     response.headers['Cache-Control'] = 'no-store'
     response.headers['X-Match'] = f'{matched:.4f}'
+    if swatch:
+        response.headers['X-Swatch'] = swatch
     return response

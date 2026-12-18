@@ -115,9 +115,19 @@ async function poll_voice_status(with_backends)
         show_voice_transcript(reply.transcript);
         if (reply.backends) {
             var b = reply.backends;
-            voice_backends.textContent = b.speech_to_text == 'none'
-                ? "No speech to text available (install Moonshine or Vosk): only the wake word will be heard."
-                : 'Speech to text: ' + b.speech_to_text + ' · understanding: ' + b.understanding + ' · voice: ' + b.voice;
+            if (b.speech_to_text == 'none') {
+                voice_backends.textContent = "No speech to text available (install Moonshine or Vosk): only the wake word will be heard.";
+            } else {
+                voice_backends.replaceChildren();
+                [['Speech-to-Text', b.speech_to_text], ['Large Language Model', b.understanding], ['Text-to-Speech', b.voice]].forEach(function (row) {
+                    var line = document.createElement('span'), label = document.createElement('span');
+                    line.className = 'voice-backend';
+                    label.className = 'voice-backend-label';
+                    label.textContent = row[0] + ':';
+                    line.append(label, ' ' + row[1]);
+                    voice_backends.append(line);
+                });
+            }
         }
     } catch (error) { }
 }

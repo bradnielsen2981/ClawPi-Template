@@ -546,6 +546,7 @@ class VoiceAgentInterface():
         self.settings = {}
         self._clients = {}                # (base_url, key) -> OpenAI client, made when first needed
         self._settings_lock = threading.Lock()
+        self.llm_timeout = LLM_TIMEOUT    # Seconds to wait for a language model (voice.llm_timeout); needed by load_api_key
         self.load_api_key(api_key)
         self._moonshine = {}              # 'moonshine-small' -> loaded Transcriber (see _get_moonshine)
         self._moonshine_lock = threading.Lock()
@@ -555,6 +556,8 @@ class VoiceAgentInterface():
 
         # Speaking: say() queues text, one background thread speaks it in order
         self.speaker_on = True      # False: say() and play_sound() are silent (the words are still logged and printed)
+        # Each kind of audio's own level, 0-100, on top of the speaker volume (voice.*_volume in the config table)
+        self.voice_volume = self.sound_volume = self.music_volume = 100
         self._speech_queue = queue.Queue()
         self._speaking = threading.Event()
         self._sound_processes = []  # The aplay (and ffmpeg) processes playing right now
@@ -570,7 +573,7 @@ class VoiceAgentInterface():
         self.respond = True               # True = do the command and speak the reply; False = only report the text
         self.sound_level = 0.0            # Microphone loudness, updated while listening
         self.loud_threshold = 8000        # Loudness that counts as a loud sound (clap, bang)
-        self.silence_seconds = 1.0        # Quiet time that ends a sentence
+        self.silence_seconds = 1.0        # Quiet time that ends a sentence (voice.silence_seconds in the config table)
         self.min_command_level = MIN_COMMAND_LEVEL  # quieter sentences are ignored (background chatter)
         self.max_record_seconds = 8.0
         self.start_timeout = 5.0          # Seconds to start talking after the wake word
@@ -797,9 +800,9 @@ class VoiceAgentInterface():
             return None, None
         if provider == 'ollama' and not self._ollama_running(info['base_url']):
             return None, None
-        client = self._client_for(info['base_url'], key, 60 if provider == 'ollama' else LLM_TIMEOUT)
-        if provider != 'ollama':  # on a slow network, fall back to keywords after LLM_TIMEOUT rather than trying again
-            client = client.with_options(timeout=LLM_TIMEOUT, max_retries=0)
+        client = self._client_for(info['base_url'], key, 60 if provider == 'ollama' else self.llm_timeout)
+        if provider != 'ollama':  # on a slow network, fall back to keywords after llm_timeout rather than trying again
+            client = client.with_options(timeout=self.llm_timeout, max_retries=0)
         return client, self._model_for(provider)
 
     def test_llm(self):
@@ -867,7 +870,7 @@ class VoiceAgentInterface():
         if not self.speaker_on:
             self.stop_speaking()
 
-    def play_sound(self, path, block=False, loops=1, force=False):
+    def play_sound(self, path, block=False, loops=1, force=False, kind='sound'):
         """
         Plays a sound or music file (wav, mp3, ogg, ...) on the WonderEcho speaker. Stops anything already playing.
         Silent while the voice and sound are off (set_speaker), unless force is True.
@@ -877,18 +880,24 @@ class VoiceAgentInterface():
             block (bool, optional): True waits until it has finished.
             loops (int, optional): How many times to play it. -1 repeats until stop_sound().
             force (bool, optional): True plays it even with the voice and sound off.
+            kind (str, optional): 'sound', 'music' or 'voice': which volume it plays at (sound_volume,
+                                  music_volume or voice_volume, 0-100, on top of the speaker volume).
         """
         if not self.speaker_on and not force:
             return
         if not os.path.exists(path):
             self.logger.warning(f"Sound file not found: {path}")
             return
+        level = max(0, min(100, getattr(self, f'{kind}_volume', 100))) / 100
+        if level <= 0:
+            return # turned all the way down
         self.stop_sound()
-        if path.lower().endswith('.wav') and loops == 1:
+        if path.lower().endswith('.wav') and loops == 1 and level >= 1:
             processes = [subprocess.Popen(['aplay', '-q', '-D', ALSA_DEVICE, path], stderr=subprocess.DEVNULL)]
-        else:  # ffmpeg decodes anything (and loops), aplay plays it
+        else:  # ffmpeg decodes anything, loops and turns it down; aplay plays it
             decoder = subprocess.Popen(['ffmpeg', '-loglevel', 'quiet', '-stream_loop', str(loops - 1 if loops > 0 else -1),
-                                        '-i', path, '-f', 'wav', '-ac', '2', '-ar', '44100', '-'],
+                                        '-i', path, '-filter:a', f'volume={level:.2f}',
+                                        '-f', 'wav', '-ac', '2', '-ar', '44100', '-'],
                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             player = subprocess.Popen(['aplay', '-q', '-D', ALSA_DEVICE], stdin=decoder.stdout, stderr=subprocess.DEVNULL)
             decoder.stdout.close()  # aplay owns the pipe now
@@ -943,7 +952,7 @@ class VoiceAgentInterface():
     def load_mp3(self, song):
         self._music = song
     def play_music(self, times=-1):
-        self.play_sound(getattr(self, '_music', ''), loops=times)
+        self.play_sound(getattr(self, '_music', ''), loops=times, kind='music')
     pause_music, unpause_music, stop_music = pause_sound, resume_sound, stop_sound
 
     def set_volume(self, percent=80):
@@ -1012,7 +1021,7 @@ class VoiceAgentInterface():
                 self.logger.info(f"say: {text}")
                 path = self._synthesise(text, voice)
                 if path:
-                    self.play_sound(path, block=True, force=force) # silent if the voice was turned off meanwhile
+                    self.play_sound(path, block=True, force=force, kind='voice') # silent if the voice was turned off meanwhile
                     os.remove(path)
                 else:
                     print(f"[{self.name} says] {text}")
@@ -1532,7 +1541,7 @@ class VoiceAgentInterface():
         if not path:
             path = fallback_wav if os.path.exists(fallback_wav) else None
         if path:
-            self.play_sound(path, block=True)
+            self.play_sound(path, block=True, kind='voice')
 
     def _prompt_wav(self, text):
         """The cached Piper WAV for a prompt in the current voice (made the first time), or None."""
@@ -1828,7 +1837,7 @@ class VoiceAgentInterface():
         as soon as a newer command arrives (raises Superseded). A request given up on finishes in the background
         and its answer is thrown away.
         """
-        limit = client.timeout if isinstance(client.timeout, (int, float)) else LLM_TIMEOUT
+        limit = client.timeout if isinstance(client.timeout, (int, float)) else self.llm_timeout
         result, done = {}, threading.Event()
         def ask():
             try:

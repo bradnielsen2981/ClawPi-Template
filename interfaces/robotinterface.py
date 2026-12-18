@@ -213,6 +213,13 @@ class RobotInterface(ClawPi):
                 self.logger.warning(f"Piper voice {changes['voice.piper_voice']!r} is not installed")
         if 'voice.min_command_level' in changes and hasattr(sound, 'min_command_level'):
             sound.min_command_level = changes['voice.min_command_level']
+        for kind in ('voice', 'sound', 'music'):
+            if f'voice.{kind}_volume' in changes and hasattr(sound, f'{kind}_volume'):
+                setattr(sound, f'{kind}_volume', changes[f'voice.{kind}_volume'])
+        if 'voice.silence_seconds' in changes and hasattr(sound, 'silence_seconds'):
+            sound.silence_seconds = changes['voice.silence_seconds']
+        if 'voice.llm_timeout' in changes and hasattr(sound, 'llm_timeout'):
+            sound.llm_timeout = changes['voice.llm_timeout']
         if 'general.robot_name' in changes and hasattr(sound, 'name'):
             sound.name = changes['general.robot_name']
 

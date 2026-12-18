@@ -143,7 +143,10 @@ def voice_settings():
         return jsonify({'loaded':True, 'available':False})
     return jsonify({'loaded':True, 'available':True, 'voices':voice.list_piper_voices(),
                     'voice':voice.get_piper_voice(), 'volume':voice.get_volume(),
-                    'min_command_level':getattr(voice, 'min_command_level', None)})
+                    'min_command_level':getattr(voice, 'min_command_level', None),
+                    'silence_seconds':CONFIG.get('voice.silence_seconds'), 'llm_timeout':CONFIG.get('voice.llm_timeout'),
+                    'voice_volume':CONFIG.get('voice.voice_volume'), 'sound_volume':CONFIG.get('voice.sound_volume'),
+                    'music_volume':CONFIG.get('voice.music_volume')})
 
 @bp.route('/set_piper_voice', methods=['POST'])
 def set_piper_voice():
