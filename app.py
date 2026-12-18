@@ -28,7 +28,7 @@ setup_logging(enabled=LOGGING, level=LOG_LEVEL)
 
 from interfaces.hashinginterface import *
 from routes.shared import DATABASE, CONFIG, get_robot, load_robot as start_robot, shutdown_robot as stop_robot
-from routes import student, dashboard, camera, voice, config, colour_calibration
+from routes import student, dashboard, camera, voice, config, colour_calibration, lcd
 
 #---CONFIGURE APP---------------------------------------------------
 app = Flask(__name__)
@@ -142,7 +142,7 @@ def exit_app():
 
 #---THE ROUTE FILES---------------------------------------------------
 # Add each file's routes to the app. A new route file needs a line here too.
-for routes in (student, dashboard, camera, voice, config, colour_calibration):
+for routes in (student, dashboard, camera, voice, config, colour_calibration, lcd):
     app.register_blueprint(routes.bp)
 
 #---------------------------------------------------------------------------

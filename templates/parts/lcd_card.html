@@ -1,0 +1,41 @@
+{# The LCD Screen card, on the Dashboard (static/js/lcd_card.js, routes/lcd.py). The faces are the LCD's animations
+   (EMOTIONS in interfaces/clawpiinterface.py), each with an emoji that looks like it. #}
+<!-- LCD screen: pick a face, or show a short message over the chosen face -->
+<div id="lcd_card" class="card">
+    <div class="card-header d-flex align-items-center gap-2">
+        <h2 class="card-title"><i class="fa-solid fa-display"></i> LCD Screen</h2>
+        <button id="lcd_stop_button" type="button" class="btn btn-outline-secondary ms-auto" title="Clear the face from the screen">
+            <i class="fa-solid fa-stop" aria-hidden="true"></i> Stop
+        </button>
+    </div>
+    <div class="card-body voice-stack">
+        <div class="lcd-faces" role="group" aria-label="Faces">
+            {% for emotion, emoji in [('wink', '😉'), ('proud', '😏'), ('evil', '😈'), ('dissatisfied', '😒'),
+                                      ('playful', '😜'), ('money', '🤑'), ('happy', '😊'), ('sad', '😢'),
+                                      ('tsundere', '😤'), ('cute', '🥰'), ('wronged', '🥺'), ('awkward', '😅'),
+                                      ('crying', '😭')] %}
+            <button type="button" class="btn btn-outline-secondary lcd-face" data-emotion="{{ emotion }}"
+                    title="Show a {{ emotion }} face" aria-pressed="false">
+                <span class="lcd-emoji" aria-hidden="true">{{ emoji }}</span><span class="lcd-face-name">{{ emotion }}</span>
+            </button>
+            {% endfor %}
+        </div>
+
+        <!-- A message over the chosen face (happy if none is chosen) -->
+        <form id="lcd_message_form" autocomplete="off">
+            <div class="input-group">
+                <input id="lcd_message_input" type="text" class="form-control" maxlength="120"
+                       placeholder="Message, e.g. Hello class!" aria-label="Message for the screen">
+                <span class="input-group-text" title="How long the message stays on the screen"><i class="fa-regular fa-clock" aria-hidden="true"></i></span>
+                <select id="lcd_seconds_select" class="form-select lcd-seconds" aria-label="Seconds on the screen">
+                    {% for s in [3, 6, 10, 20, 30] %}<option value="{{ s }}" {% if s == 6 %}selected{% endif %}>{{ s }} s</option>{% endfor %}
+                </select>
+                <button id="lcd_message_button" type="submit" class="btn btn-primary" title="Show the message over the chosen face">
+                    <i class="fa-solid fa-message" aria-hidden="true"></i> Show
+                </button>
+            </div>
+        </form>
+
+        <p id="lcd_showing" class="voice-note mb-0" aria-live="polite">Showing: nothing</p>
+    </div>
+</div>

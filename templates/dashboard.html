@@ -31,7 +31,7 @@
 {# The camera, cards and controls stay hidden until the robot has finished loading #}
 <div id="dashboard" class="row g-4" {% if not robot_loaded %}style="display:none"{% endif %}>
 
-    <!-- FIRST COLUMN (2/3): camera, controls (with the detection data) and the voice agent -->
+    <!-- FIRST COLUMN (2/3): camera, controls (with the detection data), the voice agent and the LCD screen -->
     <div class="col-lg-8 d-flex flex-column gap-4">
 
         {% include "parts/camera_card.html" %}
@@ -43,6 +43,9 @@
 
         {# Listening, the voice, the mic and the transcript (its settings are on the Configure Robot page) #}
         {% include "parts/voice_card.html" %}
+
+        {# Faces and short messages on the robot's LCD screen #}
+        {% include "parts/lcd_card.html" %}
     </div>
 
     <!-- SECOND COLUMN (1/3): movement and sensors -->
@@ -151,5 +154,6 @@
     <script> robot_loaded = {{robot_loaded}}; </script>
     <script src="/static/js/robot_common.js"></script>
     <script src="/static/js/voice_card.js"></script>
+    <script src="/static/js/lcd_card.js"></script>
     <script src="/static/js/dashboard.js"></script>
 {% endblock %}

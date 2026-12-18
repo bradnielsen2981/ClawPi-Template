@@ -279,3 +279,10 @@
 .lab-dual .form-range::-webkit-slider-thumb { pointer-events: auto; }
 .lab-dual .form-range::-moz-range-thumb { pointer-events: auto; }
 .lab-dual:has(.form-range:disabled) { opacity: 0.5; }
+
+/* LCD Screen card: a grid of face buttons (emoji over its name), then the message box */
+.lcd-faces { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr)); gap: 0.4rem; }
+.lcd-face { display: flex; flex-direction: column; align-items: center; padding: 0.3rem 0.2rem; line-height: 1.2; }
+.lcd-emoji { font-size: 1.6rem; }
+.lcd-face-name { font-size: 0.75rem; }
+.lcd-seconds { flex: 0 0 5.5rem; }

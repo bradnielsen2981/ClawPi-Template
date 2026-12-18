@@ -54,6 +54,7 @@ from geometry_msgs.msg import Twist, Vector3Stamped
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import Imu
 from std_msgs.msg import String, UInt16
+from std_srvs.srv import SetBool
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 from loggerinterface import get_logger
 
@@ -77,6 +78,11 @@ IMU_RPY_TOPIC = '/imu/rpy/filtered'
 ODOM_TOPIC = '/odom'                    # EKF fused odometry
 LCD_EMOTION_TOPIC = '/lcd_display/emotion'
 LCD_TEXT_TOPIC = '/lcd_display/emotion_text'
+# The LCD service drops a face about 5 s after the last message it got, unless this is called to say "keep it on".
+LCD_HEARTBEAT_SERVICE = '/emotion_to_lcd/heartbeat'
+LCD_HEARTBEAT_TIMEOUT = 5.0   # emotion_to_lcd's heartbeat_timeout parameter
+LCD_HEARTBEAT_EVERY = 2.0     # seconds between "keep it on" calls
+LCD_TEXT_MAX_CHARS = 120      # emotion_to_lcd's text_max_chars parameter
 BATTERY_FILE = '/home/ubuntu/shared/battery.txt'  # written by the driver every 5 s
 
 # PWM servo IDs.
@@ -179,6 +185,10 @@ class ClawPi:
         self._servo_pub = self.node.create_publisher(SetPWMServoState, PWM_SERVO_TOPIC, 10)
         self._emotion_pub = self.node.create_publisher(String, LCD_EMOTION_TOPIC, 10)
         self._lcd_text_pub = self.node.create_publisher(String, LCD_TEXT_TOPIC, 10)
+        self._lcd_heartbeat = self.node.create_client(SetBool, LCD_HEARTBEAT_SERVICE)
+        # What was last sent to the LCD (the screen can't be asked what it shows). See lcd_state().
+        self._lcd_lock = threading.Lock()
+        self._lcd = {'emotion': None, 'until': 0.0, 'text': '', 'text_until': 0.0, 'keep': 0}
 
         # Subscribers: just cache the latest message of each.
         self._subscribe('imu', Imu, IMU_TOPIC)
@@ -598,18 +608,29 @@ class ClawPi:
     # ------------------------------------------------------------------ #
     # LCD screen
     # ------------------------------------------------------------------ #
-    def show_emotion(self, emotion='happy'):
+    def show_emotion(self, emotion='happy', seconds=None):
         """Play a face animation on the LCD screen.
 
         emotion: one of EMOTIONS, e.g. 'happy', 'sad', 'wink', 'cute'.
+        seconds: None = play it once (a few seconds). 0 = keep it on until stop_emotion() or another face.
+                 More than 0 = keep it on that long.
         """
         if emotion not in EMOTIONS:
             raise ValueError(f'emotion must be one of {", ".join(EMOTIONS)}')
-        self._emotion_pub.publish(String(data=emotion))
+        now = time.time()
+        if seconds is None:
+            self._emotion_pub.publish(String(data=emotion))
+            self._set_lcd(emotion=emotion, until=now + LCD_HEARTBEAT_TIMEOUT, text='', text_until=0.0)
+            return
+        seconds = max(0.0, float(seconds))
+        self._emotion_pub.publish(String(data=json.dumps(
+            {'emotion': emotion, 'loop_count': 0, 'duration_seconds': seconds})))
+        self._set_lcd(emotion=emotion, until=now + seconds if seconds else 0.0, text='', text_until=0.0, keep=True)
 
     def stop_emotion(self):
         """Stop the face animation on the LCD screen."""
         self._emotion_pub.publish(String(data='stop'))
+        self._set_lcd(emotion=None, until=0.0, text='', text_until=0.0)
 
     def show_lcd_text(self, text, emotion='happy', duration=6.0):
         """Show a line of text on the LCD screen, over a face animation.
@@ -624,12 +645,57 @@ class ClawPi:
         """
         if emotion not in EMOTIONS:
             raise ValueError(f'emotion must be one of {", ".join(EMOTIONS)}')
+        text = str(text)[:LCD_TEXT_MAX_CHARS]
         duration = float(duration)
         self._emotion_pub.publish(String(data=json.dumps(
             {'emotion': emotion, 'loop_count': 0, 'duration_seconds': duration})))
+        until = time.time() + duration
+        self._set_lcd(emotion=emotion, until=until, text=text, text_until=until, keep=True)
         time.sleep(0.3)  # let the face start, or the text is deferred
         self._lcd_text_pub.publish(String(data=json.dumps(
-            {'text': str(text), 'duration_seconds': duration})))
+            {'text': text, 'duration_seconds': duration})))
+
+    def lcd_state(self):
+        """What the LCD was last asked to show (the screen itself can't be asked).
+
+        Returns:
+            dict: {'emotion': face or None, 'seconds_left': seconds or None (None = until stopped),
+                   'text': caption or '', 'text_seconds_left': seconds}
+        """
+        now = time.time()
+        with self._lcd_lock:
+            lcd = dict(self._lcd)
+        showing = lcd['emotion'] is not None and (lcd['until'] == 0 or lcd['until'] > now)
+        text_left = max(0.0, lcd['text_until'] - now)
+        return {'emotion': lcd['emotion'] if showing else None,
+                'seconds_left': None if not showing or lcd['until'] == 0 else round(lcd['until'] - now, 1),
+                'text': lcd['text'] if text_left > 0 else '',
+                'text_seconds_left': round(text_left, 1)}
+
+    def _set_lcd(self, keep=False, **state):
+        """Records what the LCD shows. keep=True starts a thread that tells the LCD service to keep the face on
+        until state['until'] (0 = until something else is shown); a newer call ends the older thread."""
+        with self._lcd_lock:
+            self._lcd.update(state)
+            self._lcd['keep'] += 1
+            generation = self._lcd['keep']
+        if keep:
+            threading.Thread(target=self._keep_lcd_on, args=(generation,), daemon=True, name='clawpi-lcd').start()
+
+    def _keep_lcd_on(self, generation):
+        while self.node.context.ok():
+            with self._lcd_lock:
+                if self._lcd['keep'] != generation:
+                    return
+                until = self._lcd['until']
+            if until and time.time() >= until:
+                return
+            try:
+                if self._lcd_heartbeat.service_is_ready():
+                    self._lcd_heartbeat.call_async(SetBool.Request(data=True))
+            except Exception:
+                return  # shutting down
+            time.sleep(LCD_HEARTBEAT_EVERY)
 
     # ------------------------------------------------------------------ #
     # LEDs, buzzer
