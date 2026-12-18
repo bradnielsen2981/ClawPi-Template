@@ -178,24 +178,3 @@ def mask_picture(frame, lab_range, view='mask'):
     else:
         picture = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)
     return picture, float(np.count_nonzero(mask)) / mask.size
-
-def combined_mask_picture(frame, lab_ranges):
-    """
-    The colour detector's mask for several colours at once (white where any of them is found), for the
-    Colour mask button above the camera view.
-
-    Args:
-        frame (numpy.ndarray): BGR picture.
-        lab_ranges (list): {'min': [L, a, b], 'max': [L, a, b]} ranges. Empty = all black.
-
-    Returns:
-        numpy.ndarray: BGR black and white picture at PREVIEW_SIZE.
-    """
-    small = cv2.resize(frame, PREVIEW_SIZE)
-    mask = np.zeros(small.shape[:2], np.uint8)
-    if lab_ranges:
-        lab = to_lab(small)
-        for lab_range in lab_ranges:
-            part = cv2.inRange(lab, tuple(lab_range['min']), tuple(lab_range['max']))
-            mask |= cv2.dilate(cv2.erode(part, KERNEL), KERNEL) # the detector's speckle removal
-    return cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)

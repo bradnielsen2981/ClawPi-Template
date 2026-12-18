@@ -1,6 +1,5 @@
 {# Shared by dashboard.html and config.html. The tilt, pan (hold down) and centre buttons sit in the header, with a
-   button that saves the picture (as shown, with detections drawn) in static/photos. While colour detection is on, a
-   Colour mask button swaps the picture for the detector's black and white mask (static/js/robot_common.js). #}
+   button that saves the picture (as shown, with detections drawn) in static/photos. #}
 <!-- Camera view -->
 <div class="card">
     <div class="card-header d-flex align-items-center flex-wrap gap-2">
@@ -19,10 +18,6 @@
             </button>
             <button id="save_photo_button" type="button" class="btn btn-sm btn-outline-secondary" title="Save a picture" aria-label="Save a picture from the camera">
                 <i class="fa-solid fa-camera" aria-hidden="true"></i>
-            </button>
-            <button id="colour_mask_button" type="button" class="btn btn-sm btn-outline-secondary" hidden aria-pressed="false"
-                    title="Show what colour detection sees (white = a colour it is looking for)" aria-label="Show the colour detection mask">
-                <i class="fa-solid fa-circle-half-stroke" aria-hidden="true"></i> Colour mask
             </button>
             <a id="photo_link" class="small" href="#" target="_blank" rel="noopener" hidden>saved</a>
         </div>

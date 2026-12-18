@@ -24,11 +24,13 @@
 
 <!-- Camera and detection buttons -->
 <div class="card">
+    <div class="card-header d-flex align-items-center">
+        <h2 class="card-title"><i class="fa-solid fa-binoculars"></i> Detectors</h2>
+    </div>
     <div class="card-body">
 
         <!-- Detection -->
         <div class="control-section">
-            <span class="control-heading">Detection</span>
             <div class="d-flex flex-wrap gap-2">
 
                 <!-- Colour: several colours, one checked per frame -->
@@ -117,7 +119,7 @@
 
             <!-- Detection data: what each running detector sees, then the raw data (filled in by robot_common.js) -->
             <details class="raw-data mt-3">
-                <summary>Detection Data</summary>
+                <summary><i class="fa-solid fa-table-list" aria-hidden="true"></i> Detection Data</summary>
                 <div id="detection_data">
                     <p class="text-body-secondary mb-0">No detection running.</p>
                 </div>

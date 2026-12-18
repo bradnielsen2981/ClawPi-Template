@@ -1,4 +1,4 @@
-/* The Picture and Frame Rate card (Configure Robot page). Needs robot_common.js. */
+/* The Picture and Framerate Settings card (Configure Robot page). Needs robot_common.js. */
 
 //---PICTURE AND FRAME RATE CARD (Configure Robot page)--------------------------------
 // Auto exposure is as bright as it can be above the minimum frame rate; a short fixed exposure with gamma turned

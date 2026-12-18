@@ -30,7 +30,6 @@ function hide_dashboard()
     show_robot_parts(false);
     board_offline_alert.style.setProperty('display', 'none', 'important');
     stop_video_feed();
-    colour_mask_button.hidden = true;
     end_hold();
     load_robot_button.style.display = "inline-flex";
     robot_buttons.style.display = "none";
@@ -180,58 +179,14 @@ save_photo_button.onclick = async function () {
 function start_video_feed()
 {
     stop_video_feed();
-    videofeed.innerHTML = '<img src="/videofeed?t=' + Date.now() + '" class="videofeed" alt="Robot camera">' +
-                          '<img class="videofeed" hidden alt="Colour detection mask">';
+    videofeed.innerHTML = '<img src="/videofeed?t=' + Date.now() + '" class="videofeed" alt="Robot camera">';
 }
 function stop_video_feed()
 {
-    show_colour_mask(false);
     // Clearing src closes the stream now; only removing the img can leave it open, using up one of the browser's
     // few connections to the robot (too many and new pictures wait forever: the camera view freezes)
     videofeed.querySelectorAll('img').forEach(function (img) { img.src = 'data:,'; });
     videofeed.innerHTML = ' ';
-}
-
-// Colour mask: only shown while colour detection is on. It covers the camera picture with the detector's black and
-// white mask (white = any colour it is looking for). The video stream underneath keeps running; the mask is fetched
-// one picture at a time while it is shown, so switching back and forth never opens new connections.
-var COLOUR_MASK_INTERVAL_MS = 150;
-var colour_mask_on = false, colour_mask_loop = 0, colour_mask_url = null;
-function show_colour_mask(on)
-{
-    colour_mask_on = on;
-    var mask = videofeed.querySelectorAll('img')[1];
-    if (mask && !on) { mask.hidden = true; } // shown again once its first picture arrives
-    if (on) { run_colour_mask(++colour_mask_loop); }
-    else {
-        colour_mask_loop++; // stops the loop
-        if (colour_mask_url) { URL.revokeObjectURL(colour_mask_url); colour_mask_url = null; }
-        if (mask) { mask.removeAttribute('src'); }
-    }
-    colour_mask_button.classList.toggle('btn-success', on);
-    colour_mask_button.classList.toggle('btn-outline-secondary', !on);
-    colour_mask_button.setAttribute('aria-pressed', on ? 'true' : 'false');
-}
-colour_mask_button.onclick = function () { show_colour_mask(!colour_mask_on); };
-async function run_colour_mask(id)
-{
-    while (colour_mask_loop == id && robot_loaded == 1) {
-        if (!document.hidden) {
-            try {
-                var response = await fetch('/colourmaskpicture?t=' + Date.now());
-                var mask = videofeed.querySelectorAll('img')[1];
-                if (colour_mask_loop != id) { break; }
-                if (response.status == 200 && mask) {
-                    var old = colour_mask_url;
-                    colour_mask_url = URL.createObjectURL(await response.blob());
-                    mask.src = colour_mask_url;
-                    mask.hidden = false;
-                    if (old) { URL.revokeObjectURL(old); }
-                }
-            } catch (error) { }
-        }
-        await new Promise(function (resolve) { setTimeout(resolve, COLOUR_MASK_INTERVAL_MS); });
-    }
 }
 
 //---HOLD-DOWN BUTTONS (movement, claw, camera)---------------------------------------
@@ -430,14 +385,6 @@ stop_detection_button.onclick = function () {
     new_ajax_helper('/turn_off_detection', function () { set_all_detection_buttons_off(); });
 };
 
-// The Colour mask button follows colour detection; turning detection off goes back to the camera picture
-function sync_colour_mask_button(detectors)
-{
-    var colour_on = detectors.includes('detect_colour');
-    colour_mask_button.hidden = !colour_on;
-    if (!colour_on && colour_mask_on) { show_colour_mask(false); }
-}
-
 //---DETECTION DATA CARD--------------------------------------------------------------
 var detection_hooks = []; // fn(active detector names) after every detection data poll (e.g. config.js)
 function start_polling()
@@ -460,7 +407,6 @@ async function poll_detection_data()
         Object.values(detect_groups).forEach(function (group) {
             if (group.dataset.busy !== '1') { sync_group(group, reply.detectors); }
         });
-        sync_colour_mask_button(reply.detectors);
         show_detection_data(reply.detectors, reply.data);
         detection_hooks.forEach(function (fn) { fn(reply.detectors); });
     } catch (error) { }

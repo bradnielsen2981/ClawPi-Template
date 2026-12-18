@@ -113,6 +113,7 @@
                         <span class="badge text-bg-success config-running" hidden>on</span></summary>
                     <div class="config-stack">
                         {% for s in ns.rows %}{{ setting_control(s) }}{% endfor %}
+                        {% if caller is defined %}{{ caller() }}{% endif %}
                     </div>
                 </details>
                 {% endif %}
@@ -120,18 +121,19 @@
 
                 {{ detector_group('detection', 'All detectors', 'fa-eye', open=true) }}
                 {{ detector_group('detect_line', 'Line', 'fa-route') }}
-                {{ detector_group('detect_colour', 'Colour', 'fa-palette') }}
+                {% call detector_group('detect_colour', 'Colour', 'fa-palette') %}
+                <a href="#colour_card" class="small"><i class="fa-solid fa-eye-dropper" aria-hidden="true"></i> Calibrate colours (Colour Calibration card)</a>
+                {% endcall %}
                 {{ detector_group('detect_object', 'Object', 'fa-cube') }}
 
                 <!-- People: the MediaPipe detectors behind the Detect People menu (one runs at a time) -->
-                <div class="config-section">
-                    <span class="control-heading"><i class="fa-solid fa-person" aria-hidden="true"></i> People
-                        <small class="fw-normal text-body-secondary">(one at a time)</small></span>
-                    {{ detector_group('detect_face', 'Face', 'fa-face-smile') }}
-                    {{ detector_group('detect_hand', 'Hand', 'fa-hand') }}
-                    {{ detector_group('detect_pose', 'Pose', 'fa-person-walking') }}
-                    {{ detector_group('detect_expression', 'Expression', 'fa-face-grin') }}
-                </div>
+                <hr class="config-divider">
+                <span class="control-heading"><i class="fa-solid fa-person" aria-hidden="true"></i> People
+                    <small class="fw-normal text-body-secondary">(one at a time)</small></span>
+                {{ detector_group('detect_face', 'Face', 'fa-face-smile') }}
+                {{ detector_group('detect_expression', 'Expression', 'fa-face-grin') }}
+                {{ detector_group('detect_pose', 'Pose', 'fa-person-walking') }}
+                {{ detector_group('detect_hand', 'Hand', 'fa-hand') }}
                 <p id="detector_settings_note" class="config-note" aria-live="polite"></p>
             </div>
         </div>

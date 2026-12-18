@@ -1,11 +1,10 @@
 # The camera, used by both pages: the video stream, the detection buttons and their Detection Data dropdown, the camera
-# header buttons (centre, save picture) and the Picture and Frame Rate card's exposure settings.
+# header buttons (centre, save picture) and the Picture and Framerate Settings card's exposure settings.
 
 import os
 import cv2
 from flask import Blueprint, request, jsonify, Response, current_app
 from routes.shared import get_robot, admin_only, CONFIG
-from interfaces import labcolourinterface as LAB
 
 bp = Blueprint('camera', __name__)
 
@@ -31,30 +30,6 @@ def videofeed():
         return '', 204
     response = Response(videostream(robot.CAMERA), mimetype='multipart/x-mixed-replace; boundary=frame')
     response.headers['Cache-Control'] = 'no-store' # a live stream: never keep a copy
-    return response
-
-
-# COLOUR MASK (the Colour mask button, shown while colour detection is on)---------------------
-# One picture per request, drawn over the camera picture by the page (static/js/robot_common.js). Not a stream:
-# switching between the mask and the picture then never opens new connections, which used to freeze the camera
-# view (browsers allow only about 6 open connections to one server, and each video stream holds one).
-@bp.route('/colourmaskpicture')
-def colourmaskpicture():
-    """A JPEG of what the colour detector sees: white where any colour it is looking for is found.
-    It reads the colours and their ranges every time, so changing them shows on the next picture. 204 if none."""
-    robot = get_robot()
-    if not robot:
-        return '', 204
-    camera = robot.CAMERA
-    frame = camera.get_rgb_frame()
-    if frame is None:
-        return '', 204
-    ranges = [camera.lab_colours[c] for c in camera.get_detection_colours() if c in camera.lab_colours]
-    ok, jpeg = cv2.imencode('.jpg', LAB.combined_mask_picture(frame, ranges), [int(cv2.IMWRITE_JPEG_QUALITY), 70])
-    if not ok:
-        return '', 204
-    response = Response(jpeg.tobytes(), mimetype='image/jpeg')
-    response.headers['Cache-Control'] = 'no-store'
     return response
 
 
