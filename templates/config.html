@@ -136,6 +136,26 @@
             </div>
         </div>
 
+        <!-- Movement settings: the sliders stop at the robot's safe speeds (interfaces/movementlimits.py) -->
+        <div id="movement_settings_card" class="card">
+            <div class="card-header d-flex align-items-center gap-2">
+                <h2 class="card-title"><i class="fa-solid fa-gauge-high"></i> Movement Settings</h2>
+            </div>
+            <div class="card-body">
+                {% for title, icon, keys in [
+                    ('Buttons and Routines', 'fa-gamepad', ['movement.button_drive_speed', 'movement.button_turn_speed']),
+                    ('Voice Commands and Code', 'fa-code', ['movement.drive_speed', 'movement.turn_speed'])] %}
+                <details class="config-group picture-settings" {% if loop.first %}open{% endif %}>
+                    <summary><i class="fa-solid {{ icon }} fa-fw" aria-hidden="true"></i> {{ title }}</summary>
+                    <div class="config-stack">
+                        {% for s in settings.interface if s.key in keys %}{{ setting_control(s) }}{% endfor %}
+                    </div>
+                </details>
+                {% endfor %}
+                <p id="movement_settings_note" class="config-note" aria-live="polite"></p>
+            </div>
+        </div>
+
         <!-- General settings -->
         <div id="general_settings_card" class="card">
             <div class="card-header d-flex align-items-center gap-2">

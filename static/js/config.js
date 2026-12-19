@@ -1,4 +1,4 @@
-/* The Configure Robot page's settings cards (Detector Settings and General Settings). Each .config-setting is one
+/* The Configure Robot page's settings cards (Detector, Movement and General Settings). Each .config-setting is one
    row of the database's config table: a change is sent to /set_config, which saves it and applies it to the robot
    straight away. Needs robot_common.js, camera_settings.js and voice_card.js (loaded first). */
 
@@ -88,7 +88,7 @@ document.querySelectorAll('.config-reset-all').forEach(function (button) {
 // It is never closed for you, so a group you opened stays open.
 var detectors_on = [];
 detection_hooks.push(function (detectors) {
-    document.querySelectorAll('.config-group').forEach(function (group) {
+    document.querySelectorAll('.config-group[data-detector]').forEach(function (group) {
         var name = group.dataset.detector, on = detectors.includes(name);
         group.querySelector('.config-running').hidden = !on;
         if (on && !detectors_on.includes(name)) { group.open = true; }

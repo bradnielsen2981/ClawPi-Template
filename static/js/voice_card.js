@@ -94,6 +94,43 @@ type_command_form.onsubmit = async function (event) {
     type_command_input.focus();
 };
 
+//---PROGRESS BAR--------------------------------------------------------------------
+// One part for each stage of the voice agent. The one working is lit and moving, finished ones are green with the
+// time they took, one that failed is red, and one that wasn't needed (e.g. no language model for "stop") is faded.
+function show_voice_progress(progress, listening)
+{
+    var stage = progress ? progress.stage : null, done = stage == 'done', times = (progress && progress.times) || {};
+    var recording = !!(progress && progress.recording);
+    document.querySelectorAll('.voice-stage').forEach(function (part) {
+        var name = part.dataset.stage, look = '', time = '';
+        if (name in times) { look = 'done'; time = times[name].toFixed(1) + ' s'; }
+        if (name == stage) {
+            look = 'active';
+            time = Math.round((times[name] || 0) + progress.seconds) + ' s' + (progress.limit ? ' (max ' + progress.limit + ')' : '');
+        } else if (stage && progress.failed.indexOf(name) >= 0) { look = 'failed'; }
+        else if (done && !look) { look = 'skipped'; time = 'not needed'; }
+        if (name == 'hear' && recording) { look = 'active'; time = ''; }
+        part.className = 'voice-stage ' + look;
+        part.querySelector('.voice-stage-time').textContent = time;
+        if (look == 'active') { part.setAttribute('aria-current', 'step'); } else { part.removeAttribute('aria-current'); }
+    });
+    var text = stage ? progress.detail : '';
+    if (recording && (!stage || done)) { text = 'Hearing you'; }
+    else if (!stage) { text = listening ? 'Ready: say a command' : 'Ready'; }
+    if (voice_progress_text.textContent != text) { voice_progress_text.textContent = text; } // (read out when it changes)
+}
+
+// The card is checked every second, or more often while listening or working, so short stages are seen
+var VOICE_FAST_MS = 400, voice_fast_timer = null;
+function poll_voice_soon(reply)
+{
+    clearTimeout(voice_fast_timer);
+    var stage = reply.progress && reply.progress.stage;
+    if (robot_loaded == 1 && !document.hidden && (reply.listening || (stage && stage != 'done'))) {
+        voice_fast_timer = setTimeout(poll_voice_status, VOICE_FAST_MS);
+    }
+}
+
 async function poll_voice_status(with_backends)
 {
     if (voice_busy) { return; } // a change is being sent
@@ -107,6 +144,8 @@ async function poll_voice_status(with_backends)
             return;
         }
         show_voice_status(reply.listening, reply.state);
+        show_voice_progress(reply.progress, reply.listening);
+        poll_voice_soon(reply);
         if (!speaker_busy) { show_speaker(!!reply.speaker_on); }
         if (!mic_monitor) { voice_level.style.width = (reply.listening ? Math.min(100, 100 * reply.sound_level / MIC_BAR_FULL) : 0) + '%'; }
         // The red line: speech quieter than this is ignored (the voice agent's min_command_level)
@@ -192,5 +231,5 @@ function show_mic_monitor(on)
 }
 mic_monitor_button.onclick = function () { if (mic_monitor) { stop_mic_monitor(); } else { start_mic_monitor(); } };
 
-on_robot_hidden(function () { show_voice_status(false, 'off'); show_speaker(false); stop_mic_monitor(); });
+on_robot_hidden(function () { clearTimeout(voice_fast_timer); show_voice_progress(null, false); show_voice_status(false, 'off'); show_speaker(false); stop_mic_monitor(); });
 add_poller(poll_voice_status, 1000);

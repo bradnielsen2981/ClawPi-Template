@@ -37,6 +37,7 @@ Example:
         robot.show_emotion('happy')
         robot.beep()
 """
+import atexit
 import json
 import math
 import os
@@ -48,6 +49,7 @@ import rclpy
 from rclpy.exceptions import InvalidHandle
 from rclpy.executors import MultiThreadedExecutor, ShutdownException, ExternalShutdownException
 from rclpy.node import Node
+from rclpy.signals import SignalHandlerOptions
 from rclpy.qos import qos_profile_sensor_data
 
 from geometry_msgs.msg import Twist, Vector3Stamped
@@ -57,6 +59,7 @@ from std_msgs.msg import String, UInt16
 from std_srvs.srv import SetBool
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 from loggerinterface import get_logger
+from movementlimits import MAX_LINEAR_SPEED, MAX_ANGULAR_SPEED, AUTO_STOP_SECONDS  # the robot's safety limits
 
 from ros_robot_controller_msgs.msg import (
     BuzzerState, ButtonState, LedState, MotorState, MotorsState,
@@ -129,9 +132,9 @@ EMOTIONS = (
     'sad', 'tsundere', 'cute', 'wronged', 'awkward', 'crying',
 )
 
-# Safety limits for velocity commands.
-MAX_LINEAR_SPEED = 0.4    # m/s
-MAX_ANGULAR_SPEED = 3.0   # rad/s
+# The wheels, as the chassis driver has them (controller/mecanum.py), to limit set_motor_speeds()
+WHEEL_CIRCUMFERENCE = math.pi * 0.059     # metres
+WHEEL_TURN_RADIUS = (0.1320 + 0.1410) / 2 # metres: wheel speed (m/s) = turning speed (rad/s) x this
 CMD_RATE_HZ = 20.0        # re-publish rate while a timed move is running
 
 
@@ -158,15 +161,19 @@ class ClawPi:
     def __init__(self, node_name='clawpi_interface', default_speed=0.2,
                  default_turn_speed=1.0):
         self.hardware_logger = get_logger('ClawPi') # logs/clawpi.log
-        self.default_speed = default_speed
-        self.default_turn_speed = default_turn_speed
+        # Used by move_forward(), rotate()... when no speed is given (set on the config page, see apply_config)
+        self.default_speed = _clamp(default_speed, 0.0, MAX_LINEAR_SPEED)
+        self.default_turn_speed = _clamp(default_turn_speed, 0.0, MAX_ANGULAR_SPEED)
+        self._last_speed_warning = 0.0
         # Counts how many times cancel_motion() has been called. A move records it when it starts and ends early
         # if it changes, so pressing Stop (on another thread) cuts a move short.
         self.stop_count = 0
 
         self._owns_rclpy = not rclpy.ok()
         if self._owns_rclpy:
-            rclpy.init()
+            # ROS's own Ctrl+C handler closes the connection at once, so the message that stops the wheels could
+            # never be sent. Without it Ctrl+C is an ordinary KeyboardInterrupt, and the wheels are stopped first.
+            rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
         self.node = Node(node_name)
 
         self._lock = threading.Lock()
@@ -204,6 +211,13 @@ class ClawPi:
         self._spin_thread = threading.Thread(target=self._spin, daemon=True, name='clawpi-spin')
         self._spin_thread.start()
 
+        # Stops the wheels if the program stops sending movement commands, or ends without stopping them
+        self._drive_lock = threading.Lock()  # so the automatic stop can't land just after a new command
+        self._auto_stop_at = None            # time.monotonic() to stop at, None while the wheels are stopped
+        self._auto_stop_quit = threading.Event()
+        threading.Thread(target=self._auto_stop_loop, daemon=True, name='clawpi-auto-stop').start()
+        atexit.register(self._stop_at_exit)
+
         # Give DDS a moment to match publishers/subscribers.
         time.sleep(0.5)
         self.hardware_logger.info(f"Connected to the robot through ROS 2 node '{node_name}'")
@@ -223,6 +237,8 @@ class ClawPi:
             self.stop()
             time.sleep(0.1)
         finally:
+            self._auto_stop_quit.set()
+            atexit.unregister(self._stop_at_exit)
             # Let the spin thread finish any in-flight callback before the
             # node is destroyed, otherwise rclpy logs a "Destroyable" error.
             self._executor.shutdown(timeout_sec=1.0)
@@ -292,13 +308,71 @@ class ClawPi:
         linear_y: left(+)/right(-) m/s
         angular_z: anticlockwise(+)/clockwise(-) rad/s
 
-        The robot keeps moving until stop() or another command is sent.
+        The robot keeps moving until stop() or another command is sent, or for AUTO_STOP_SECONDS (3 s): to drive
+        for longer, keep calling this in a loop, or use move_forward(), rotate()... which do it for you.
+        Speeds above MAX_LINEAR_SPEED and MAX_ANGULAR_SPEED (movementlimits.py) are slowed down to them.
         """
+        x, y, turn = self._check_speeds(linear_x, linear_y, angular_z)
+        # Forward and sideways together are limited as one speed, keeping the direction the same
+        speed = math.hypot(x, y)
+        scale = MAX_LINEAR_SPEED / speed if speed > MAX_LINEAR_SPEED else 1.0
+        safe_turn = _clamp(turn, -MAX_ANGULAR_SPEED, MAX_ANGULAR_SPEED)
+        if speed > MAX_LINEAR_SPEED + 1e-6 or abs(turn) > MAX_ANGULAR_SPEED + 1e-6:
+            self._warn_too_fast(f"{speed:.2f} m/s, {turn:.2f} rad/s")
         msg = Twist()
-        msg.linear.x = float(_clamp(linear_x, -MAX_LINEAR_SPEED, MAX_LINEAR_SPEED))
-        msg.linear.y = float(_clamp(linear_y, -MAX_LINEAR_SPEED, MAX_LINEAR_SPEED))
-        msg.angular.z = float(_clamp(angular_z, -MAX_ANGULAR_SPEED, MAX_ANGULAR_SPEED))
-        self._cmd_vel_pub.publish(msg)
+        msg.linear.x = x * scale
+        msg.linear.y = y * scale
+        msg.angular.z = safe_turn
+        with self._drive_lock:
+            self._cmd_vel_pub.publish(msg)
+            self._auto_stop_at = time.monotonic() + AUTO_STOP_SECONDS if (x or y or turn) else None
+
+    def _auto_stop_loop(self):
+        """Stops the wheels when no movement command has been sent for AUTO_STOP_SECONDS (whatever was driving)."""
+        while not self._auto_stop_quit.wait(0.1):
+            try:
+                with self._drive_lock:
+                    if self._auto_stop_at is None or time.monotonic() < self._auto_stop_at:
+                        continue
+                    self._cmd_vel_pub.publish(Twist())
+                    self._auto_stop_at = None
+                message = f"Stopped automatically: no movement command for {AUTO_STOP_SECONDS:g} seconds"
+                self.hardware_logger.warning(message)
+                print(message)
+            except Exception as e:
+                if not self.node.context.ok():
+                    return  # the ROS connection has closed
+                self.hardware_logger.error(f"automatic stop failed, trying again: {e}")
+
+    def _stop_at_exit(self):
+        """The program is ending (perhaps after an error) without shutdown(): don't leave the wheels turning."""
+        try:
+            ClawPi.stop(self)
+            time.sleep(0.2)  # time for the message to leave
+        except Exception as e:
+            print(f"Couldn't stop the wheels while exiting: {e}")
+
+    def _check_speeds(self, *speeds):
+        """The speeds as floats. One that isn't a real number (nan or infinity, e.g. from a mistake in a
+        calculation) stops the robot and raises ValueError, because it has no safe meaning."""
+        try:
+            speeds = [float(speed) for speed in speeds]
+            bad = not all(math.isfinite(speed) for speed in speeds)
+        except (TypeError, ValueError):
+            bad = True
+        if bad:
+            self.stop()
+            raise ValueError(f"speeds must be ordinary numbers, not {speeds}")
+        return speeds
+
+    def _warn_too_fast(self, asked):
+        """Says a command was slowed down (at most every 5 s, as moves are resent 20 times a second)."""
+        if time.monotonic() - self._last_speed_warning > 5.0:
+            self._last_speed_warning = time.monotonic()
+            message = (f"Asked for {asked}: slowed down to the safe limit "
+                       f"({MAX_LINEAR_SPEED:g} m/s, {MAX_ANGULAR_SPEED:.2f} rad/s)")
+            self.hardware_logger.warning(message)
+            print(message)
 
     def move(self, duration, linear_x=0.0, linear_y=0.0, angular_z=0.0):
         """Drive with the given velocities for duration seconds, then stop (sooner if cancel_motion() is called)."""
@@ -313,7 +387,9 @@ class ClawPi:
 
     def stop(self):
         """Stop all wheel motion."""
-        self._cmd_vel_pub.publish(Twist())
+        with self._drive_lock:
+            self._cmd_vel_pub.publish(Twist())
+            self._auto_stop_at = None
 
     def cancel_motion(self):
         """Stops the wheels and cuts short any move() or rotate_degrees() running on another thread."""
@@ -324,7 +400,7 @@ class ClawPi:
         """Drive straight for duration seconds.
 
         direction: 'forward' or 'backward'
-        speed: m/s (default self.default_speed)
+        speed: m/s (default self.default_speed, never more than MAX_LINEAR_SPEED)
         """
         speed = abs(speed if speed is not None else self.default_speed)
         if direction not in ('forward', 'backward'):
@@ -356,23 +432,26 @@ class ClawPi:
         """Spin on the spot for duration seconds.
 
         direction: 'clockwise' or 'anticlockwise'
-        speed: rad/s (default self.default_turn_speed)
+        speed: rad/s (default self.default_turn_speed, never more than MAX_ANGULAR_SPEED)
         """
         speed = abs(speed if speed is not None else self.default_turn_speed)
         if direction not in ('clockwise', 'anticlockwise'):
             raise ValueError("direction must be 'clockwise' or 'anticlockwise'")
         self.move(duration, angular_z=-speed if direction == 'clockwise' else speed)
 
-    def rotate_degrees(self, degrees, speed=None, timeout=10.0):
+    def rotate_degrees(self, degrees, speed=None, timeout=None):
         """Rotate by an angle using the odometry yaw for feedback.
 
         Positive degrees = anticlockwise, negative = clockwise. Ends early if cancel_motion() is called.
+        timeout: give up after this many seconds (default: half as long again as the turn should take, at least 10).
         """
         speed = abs(speed if speed is not None else self.default_turn_speed)
         start = self.get_yaw()
         if start is None:
             raise RuntimeError('No odometry received; is the bringup running?')
         target = math.radians(degrees)
+        if timeout is None:  # a slow turn speed needs longer
+            timeout = max(10.0, 3.0 + 1.5 * abs(target) / _clamp(speed, 0.3, MAX_ANGULAR_SPEED))
         turned, last = 0.0, start
         end = time.monotonic() + timeout
         stops = self.stop_count
@@ -393,11 +472,22 @@ class ClawPi:
         """Set the four wheel motors directly in revolutions per second.
 
         Bypasses the kinematics; note the right-side motors are mounted
-        mirrored (see controller/mecanum.py). Call stop_motors() to stop.
+        mirrored (see controller/mecanum.py). Call stop_motors() to stop; like
+        set_velocity(), it stops by itself after AUTO_STOP_SECONDS.
+        Slowed down to the same safe limits as set_velocity(), keeping the wheels in proportion.
         """
+        wheels = self._check_speeds(m1, m2, m3, m4)
+        fastest = max(abs(wheel) for wheel in wheels) * WHEEL_CIRCUMFERENCE         # m/s
+        turning = abs(sum(wheels)) / 4 * WHEEL_CIRCUMFERENCE / WHEEL_TURN_RADIUS    # rad/s
+        too_fast = max(fastest / MAX_LINEAR_SPEED, turning / MAX_ANGULAR_SPEED)
+        if too_fast > 1.0:
+            self._warn_too_fast(f"wheel speeds {wheels} rps")
+            m1, m2, m3, m4 = (wheel / too_fast for wheel in wheels)
         msg = MotorsState()
         msg.data = [MotorState(id=i + 1, rps=float(v)) for i, v in enumerate((m1, m2, m3, m4))]
-        self._motor_pub.publish(msg)
+        with self._drive_lock:
+            self._motor_pub.publish(msg)
+            self._auto_stop_at = time.monotonic() + AUTO_STOP_SECONDS if any((m1, m2, m3, m4)) else None
 
     def stop_motors(self):
         """Set all four motors to zero rps."""

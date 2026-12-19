@@ -28,6 +28,22 @@
             </button>
         </div>
 
+        <!-- Which part of the agent is working on the newest command (show_voice_progress in voice_card.js) -->
+        <div>
+            <ol id="voice_progress" class="voice-progress" aria-label="Progress of the command">
+                {% for stage, icon, label in [('hear', 'fa-ear-listen', 'Hear'), ('speech_to_text', 'fa-font', 'Speech to Text'),
+                                              ('language_model', 'fa-brain', 'Language Model'), ('action', 'fa-robot', 'Action'),
+                                              ('text_to_speech', 'fa-comment-dots', 'Text to Speech')] %}
+                <li class="voice-stage" data-stage="{{ stage }}">
+                    <span class="voice-stage-bar"></span>
+                    <span class="voice-stage-name"><i class="fa-solid {{ icon }}" aria-hidden="true"></i> {{ label }}</span>
+                    <span class="voice-stage-time"></span>
+                </li>
+                {% endfor %}
+            </ol>
+            <p id="voice_progress_text" class="voice-note mb-0" role="status">Ready</p>
+        </div>
+
         <div id="voice_transcript" class="voice-transcript" aria-live="polite">
             <p class="text-body-secondary mb-0">Press Listen and give a command, or type one below. Press Voice to hear the replies.</p>
         </div>

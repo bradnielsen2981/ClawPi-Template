@@ -19,6 +19,7 @@ sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 from clawpiinterface import (ClawPi, SERVO_LIMITS, CAMERA_PAN_SERVO_ID, CAMERA_TILT_SERVO_ID, CAMERA_PAN_TRIM,
                              CAMERA_TILT_TRIM, CAMERA_ANGLE_LIMIT, CAMERA_TILT_DOWN_LIMIT, CLAW_GRIP_SERVO_ID, CLAW_LIFT_SERVO_ID, CLAW_OPEN, CLAW_CLOSED,
                              CLAW_LIFT_UP, CLAW_LIFT_DOWN)
+from movementlimits import MAX_LINEAR_SPEED, MAX_ANGULAR_SPEED
 from camerainterface import CameraInterface
 from lidarinterface import LidarInterface
 from linefollowerinterface import LineFollowerInterface
@@ -32,7 +33,8 @@ LED_COLOURS = {
     'yellow': (255, 255, 0), 'white': (255, 255, 255), 'black': (0, 0, 0),
 }
 
-# Speeds used by the dashboard buttons and the routines (routines use self.DRIVE_SPEED and self.TURN_SPEED)
+# Starting speeds for the dashboard buttons and the routines, used until the saved ones are applied (Movement Settings
+# on the config page, see apply_config). Use self.DRIVE_SPEED and self.TURN_SPEED in code, not these.
 DRIVE_SPEED = 0.15 # m/s
 TURN_SPEED = 0.5   # rad/s
 
@@ -42,19 +44,20 @@ TURN_SPEED = 0.5   # rad/s
 HOLD_TIMEOUT = 1.5  # seconds
 HOLD_RATE_HZ = 20   # how often a held action is updated
 ORBIT_RADIUS = 0.3  # metres, distance to the point the robot orbits around (in front of it)
-DIAGONAL = DRIVE_SPEED * math.sqrt(0.5)
+DIAGONAL = math.sqrt(0.5)
 
-# Held movements: (forward m/s, left m/s, anticlockwise rad/s)
+# Held movements: (forward, left, anticlockwise), as fractions of DRIVE_SPEED, DRIVE_SPEED and TURN_SPEED
+# (see RobotInterface.hold_velocity)
 HOLD_DRIVES = {
-    'forward': (DRIVE_SPEED, 0, 0),         'reverse': (-DRIVE_SPEED, 0, 0),
-    'slide_left': (0, DRIVE_SPEED, 0),      'slide_right': (0, -DRIVE_SPEED, 0),
+    'forward': (1, 0, 0),         'reverse': (-1, 0, 0),
+    'slide_left': (0, 1, 0),      'slide_right': (0, -1, 0),
     'diagonal_left': (DIAGONAL, DIAGONAL, 0), 'diagonal_right': (DIAGONAL, -DIAGONAL, 0),
-    'turn_left': (0, 0, TURN_SPEED),        'turn_right': (0, 0, -TURN_SPEED),
+    'turn_left': (0, 0, 1),       'turn_right': (0, 0, -1),
     # Orbit: slide sideways while turning, so the robot keeps facing a point ORBIT_RADIUS in front of it
-    'orbit_left': (0, DRIVE_SPEED, -DRIVE_SPEED / ORBIT_RADIUS),
-    'orbit_right': (0, -DRIVE_SPEED, DRIVE_SPEED / ORBIT_RADIUS),
+    # (the turn comes from the sliding speed instead of TURN_SPEED)
+    'orbit_left': (0, 1, None),   'orbit_right': (0, -1, None),
     # Drive: forward while turning (a curve)
-    'drive_left': (DRIVE_SPEED, 0, TURN_SPEED), 'drive_right': (DRIVE_SPEED, 0, -TURN_SPEED),
+    'drive_left': (1, 0, 1),      'drive_right': (1, 0, -1),
 }
 
 # Held camera moves: (pan direction, tilt direction). Positive pan = left, positive tilt = up.
@@ -200,6 +203,14 @@ class RobotInterface(ClawPi):
         detector_settings = {k: v for k, v in changes.items() if k.startswith('detect')}
         if detector_settings:
             self.CAMERA.apply_detector_settings(detector_settings)
+        # Movement: the page uses cm and degrees per second. ClawPi also limits every command (movementlimits.py).
+        for key, attribute, convert, limit in (
+                ('movement.button_drive_speed', 'DRIVE_SPEED', lambda cm: cm / 100, MAX_LINEAR_SPEED),
+                ('movement.button_turn_speed', 'TURN_SPEED', math.radians, MAX_ANGULAR_SPEED),
+                ('movement.drive_speed', 'default_speed', lambda cm: cm / 100, MAX_LINEAR_SPEED),
+                ('movement.turn_speed', 'default_turn_speed', math.radians, MAX_ANGULAR_SPEED)):
+            if key in changes:
+                setattr(self, attribute, max(0.0, min(limit, convert(changes[key]))))
         sound = self.SOUND
         if 'voice.volume' in changes and hasattr(sound, 'get_volume'):
             if config.is_set('voice.volume'):
@@ -558,10 +569,17 @@ class RobotInterface(ClawPi):
                 self.logger.error(f"{action} failed: {e}")
                 self.release_hold()
 
+    def hold_velocity(self, action):
+        """The (forward m/s, left m/s, anticlockwise rad/s) of a held dashboard drive button, at the current speeds."""
+        forward, left, turn = HOLD_DRIVES[action]
+        left_speed = left * self.DRIVE_SPEED
+        turn_speed = -left_speed / ORBIT_RADIUS if turn is None else turn * self.TURN_SPEED
+        return forward * self.DRIVE_SPEED, left_speed, turn_speed
+
     def _hold_step(self, action, period):
         """One small step of a held action."""
         if action in HOLD_DRIVES:
-            self.set_velocity(*HOLD_DRIVES[action]) # resent every step so the wheels keep going
+            self.set_velocity(*self.hold_velocity(action)) # resent every step so the wheels keep going
         elif action in HOLD_CAMERA:
             pan_dir, tilt_dir = HOLD_CAMERA[action]
             step = CAMERA_SPEED * period

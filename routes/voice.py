@@ -21,6 +21,8 @@ def voice_status():
              'sound_level':round(getattr(voice, 'sound_level', 0)),
              'min_command_level':getattr(voice, 'min_command_level', 0), # quieter speech is ignored
              'transcript':[dict(line) for line in getattr(voice, 'transcript', [])]}
+    if hasattr(voice, 'get_progress'):
+        reply['progress'] = voice.get_progress() # which part of the agent is working (the progress bar)
     if request.args.get('backends') and hasattr(voice, 'describe_backends'):
         reply['backends'] = voice.describe_backends() # slower (checks for Ollama), so only when asked
     return jsonify(reply)

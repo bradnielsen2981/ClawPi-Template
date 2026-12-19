@@ -13,6 +13,7 @@
 # Which lines count is set on the line follower: ROBOT.LINE_FOLLOWER.set_mode('light_line') for light lines on
 # a dark floor, 'dark_line' (the default) for dark lines on a light floor.
 
+from movementlimits import MAX_LINEAR_SPEED
 from .base import Behaviour
 
 
@@ -32,7 +33,7 @@ class StayWithinQuadrant(Behaviour):
             raise ValueError("degrees can't be 0")
         self.degrees = degrees
         self.reverse_distance = abs(reverse_distance)
-        self.reverse_speed = abs(reverse_speed)
+        self.reverse_speed = min(abs(reverse_speed), MAX_LINEAR_SPEED) # or it would stop short of reverse_distance
         self.boundaries_hit = 0
         self._warned = False
 

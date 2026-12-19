@@ -58,6 +58,7 @@ CHUNK = 480                                # Samples per microphone chunk (30 ms
 # measured 2026-12-17, a quiet room is ~220 (max ~330) and normal speech near the robot ~600-1000.
 # Every sentence's level is logged in logs/voice.log: set this between the two. 0 accepts everything.
 MIN_COMMAND_LEVEL = 450
+OWN_VOICE_ECHO = 0.6  # seconds to keep ignoring the microphone after the robot stops talking (echo, sound still arriving)
 SPEECH_START_LEVEL = 350  # recording starts above this, or twice the room's loudness if that is more
 
 # The chip's built-in command words (from Hiwonder's "Command Words and Response Protocol List").
@@ -103,7 +104,8 @@ VOICE_ENGINES = {'piper': 'Piper (offline)', 'openai': 'OpenAI voice (needs an O
 TTS_MODEL = 'tts-1'
 TTS_VOICE = 'onyx'
 STT_MODEL = 'whisper-1'
-# "drive left/right": the same curve as the dashboard's Drive buttons (DRIVE_SPEED/TURN_SPEED in robotinterface.py)
+# "drive left/right": the same curve as the dashboard's Drive buttons (robot.DRIVE_SPEED and robot.TURN_SPEED, or
+# these if the robot has none)
 DRIVE_SPEED = 0.15        # m/s forward
 DRIVE_TURN_SPEED = 0.5    # rad/s
 DEFAULT_LOOK_FOR_COLOURS = ['red', 'green', 'blue']  # "look for colours" with no colour named
@@ -388,6 +390,13 @@ def normalise_command(text):
     text = re.sub(r'\.(?!\d)', ' ', text)  # full stops, but not decimal points
     return re.sub(r'\s+', ' ', text).strip()
 
+def split_steps(text):
+    """The separate steps in a command: "Move forward 2 seconds. Then turn around" -> ["move forward 2 seconds",
+    "turn around"]. Splits at full stops (not decimal points), commas, "then" and "and then"."""
+    parts = re.split(r"[.!?;,\n]+(?=\s|$)|\b(?:and |after that |next )?then\b", str(text).lower())
+    steps = [re.sub(r'^and\b\s*', '', normalise_command(part)) for part in parts]  # "..., and move back"
+    return [step for step in steps if step]
+
 def parse_number(text, default=None):
     """First number in text, digits or words: '2.5 seconds' -> 2.5, 'two seconds' -> 2, 'half a metre' -> 0.5."""
     match = re.search(r'-?\d+(?:\.\d+)?', text)
@@ -596,6 +605,10 @@ class VoiceAgentInterface():
         self._brain_waiting = 0   # commands waiting for _brain_lock (logged in the timing lines)
         self._llm_seconds = []    # how long each language model call took for the current command
         self._asked_override = 0  # the robot's override_count when the current command was asked
+        self.recording = False    # True while somebody is being recorded (the Hear part of the progress bar)
+        self.progress = None      # Where the newest command has got to (see _begin_progress)
+        self._working = None      # The progress of the command holding _brain_lock
+        self._doing_steps = False # True while a command with several steps is being carried out (see _run_steps)
         self._command_number = 0  # goes up with every command: only the newest is worked on (see process_text)
         self._number_lock = threading.Lock()
         self._conversation = deque(maxlen=12)  # Recent chat turns, so follow-up questions make sense
@@ -976,7 +989,7 @@ class VoiceAgentInterface():
 
     #-------------------------------------------
     # Speaking (text to speech)
-    def say(self, text, block=False, voice=None, force=False):
+    def say(self, text, block=False, voice=None, force=False, progress=None):
         """
         Speaks text out loud. Sentences are spoken in order, in the background. While the voice and sound are off
         (set_speaker) the text is only printed and logged, unless force is True.
@@ -987,19 +1000,26 @@ class VoiceAgentInterface():
             voice (str, optional): 'openai', 'piper' or 'espeak-ng' to use that voice. None uses the voice chosen
                                    with set_llm_settings() (Piper unless changed), falling back to espeak-ng.
             force (bool, optional): True speaks even with the voice and sound off (e.g. testing a voice).
+            progress (dict, optional): The command this answers, marked as done once it has been said.
         """
         text = str(text or '').strip()
         if not text:
+            self._set_stage(progress, 'done', "Done")
             return
         if not self.speaker_on and not force:
+            self._set_stage(progress, 'done', self._done_detail(progress))
             self.logger.info(f"say (voice off): {text}")
             print(f"[{self.name} says, voice off] {text}")
             return
         done = threading.Event()
         self._speaking.set()
-        self._speech_queue.put((text, done, voice, force))
+        self._speech_queue.put((text, done, voice, force, progress))
         if block:
             done.wait()
+
+    def _making_sound(self):
+        """True while the robot is talking or playing anything, so the microphone is hearing the robot itself."""
+        return self.is_speaking() or self.is_playing()
 
     def is_speaking(self):
         """True while there is speech waiting or being spoken."""
@@ -1009,14 +1029,16 @@ class VoiceAgentInterface():
         """Drops any speech still waiting and stops the sentence being spoken."""
         while not self._speech_queue.empty():
             try:
-                self._speech_queue.get_nowait()[1].set()
+                _, done, _, _, progress = self._speech_queue.get_nowait()
+                done.set()
+                self._set_stage(progress, 'done', self._done_detail(progress))
             except queue.Empty:
                 break
         self.stop_sound()
 
     def _speech_loop(self):
         while True:
-            text, done, voice, force = self._speech_queue.get()
+            text, done, voice, force, progress = self._speech_queue.get()
             try:
                 self.logger.info(f"say: {text}")
                 path = self._synthesise(text, voice)
@@ -1028,8 +1050,10 @@ class VoiceAgentInterface():
             except Exception as e:
                 print(f"[{self.name} says] {text}   (voice failed: {e})")
                 self.logger.error(f"voice failed: {e}")
+                self._fail_stage(progress, 'text_to_speech')
             finally:
                 done.set()
+                self._set_stage(progress, 'done', self._done_detail(progress))
                 if self._speech_queue.empty():
                     self._speaking.clear()
 
@@ -1337,10 +1361,12 @@ class VoiceAgentInterface():
             return
         recogniser.Reset()
         busy = getattr(self.robot, 'is_active', getattr(self.robot, 'is_busy', True))
-        if not busy or time.monotonic() - self._last_stop_word < 2.0:
+        if not (busy or self._doing_steps) or time.monotonic() - self._last_stop_word < 2.0:
             return
         self._last_stop_word = time.monotonic()
         self.logger.info("stop word heard: stopping")
+        if hasattr(self.robot, 'override_voice'):
+            self.robot.override_voice()  # also drops the steps of a spoken command that are still to come
         reply = self.run_command('stop')
         self._heard_count += 1
         self.transcript.append({'n': self._heard_count, 'time': datetime.now().strftime('%H:%M:%S'),
@@ -1359,8 +1385,10 @@ class VoiceAgentInterface():
                 start of the speech isn't lost.
 
         Returns:
-            bytes: The samples (with a little audio from just before the speech started), or b'' if none.
+            bytes: The samples (with a little audio from just before the speech started), or b'' if none. None if the
+                robot started talking (or playing a sound) meanwhile: the recording would have its own voice in it.
         """
+        heard_itself = self._making_sound()  # already playing (e.g. music) when asked to record: carry on regardless
         chunk_time = CHUNK / MIC_RATE
         before = deque(maxlen=int(0.3 / chunk_time))  # Keeps the start of the first word
         if noise is None: # Learn how loud the room is from the first 0.3 s
@@ -1371,17 +1399,22 @@ class VoiceAgentInterface():
             before.append(chunk)
         if already_heard and chunk_level(already_heard[-1]) > threshold:
             started = time.monotonic() # speech has already started
+            self.recording = True
             recorded.extend(before)
         deadline = time.monotonic() + start_timeout
         while self.listening or self._listen_thread is None:
             chunk = mic.read()
             if not chunk:
                 break
+            if not heard_itself and self._making_sound():
+                self.recording = False
+                return None
             self.sound_level = level = chunk_level(chunk)
             if started is None:
                 before.append(chunk)
                 if level > threshold:
                     started = time.monotonic()
+                    self.recording = True
                     recorded.extend(before)
                 elif time.monotonic() > deadline:
                     return b''
@@ -1390,6 +1423,7 @@ class VoiceAgentInterface():
             quiet_time = quiet_time + chunk_time if level < threshold else 0.0
             if quiet_time >= self.silence_seconds or time.monotonic() - started > self.max_record_seconds:
                 break
+        self.recording = False
         # Ignore clicks and bumps: real speech lasts longer than about 0.4 s
         return b''.join(recorded) if len(recorded) * chunk_time > self.silence_seconds + 0.4 else b''
 
@@ -1567,6 +1601,7 @@ class VoiceAgentInterface():
         mic = MicStream()
         recent = deque(maxlen=10)        # the last 0.3 s, so the start of a sentence isn't lost (Listen mode)
         room_levels = deque(maxlen=100)  # loudness of the last 3 s without talking, to tell speech from the room
+        ignore_until = 0.0               # the robot's own voice is ignored until this time.monotonic()
         try:
             while self.listening:
                 self.state = 'waiting for "Hello Hiwonder"' if self.wake_word else 'listening'
@@ -1577,7 +1612,10 @@ class VoiceAgentInterface():
                 self.sound_level = level = chunk_level(chunk)
                 if level > self.loud_threshold and self.on_loud_sound and not self.is_speaking() and not self.is_playing():
                     self._call(self.on_loud_sound, level)
-                if not self.is_speaking() and not self.is_playing(): # don't hear our own voice saying "stop"
+                if self._making_sound():
+                    ignore_until = time.monotonic() + OWN_VOICE_ECHO
+                own_voice = time.monotonic() < ignore_until
+                if not own_voice: # don't hear our own voice saying "stop"
                     try:
                         self._check_stop_word(chunk)
                     except Exception as e:
@@ -1598,9 +1636,10 @@ class VoiceAgentInterface():
                     self.state = 'listening'
                     audio = self._record_sentence(mic, self.start_timeout)
                 else:
-                    recent.append(chunk)
-                    if self.is_speaking() or self.is_playing():
+                    if own_voice:
+                        recent.clear()  # or the end of our own voice would be put at the start of the next command
                         continue
+                    recent.append(chunk)
                     room = float(np.median(room_levels)) if room_levels else 0.0
                     if level <= max(SPEECH_START_LEVEL, 2.0 * room):
                         room_levels.append(level)
@@ -1608,18 +1647,19 @@ class VoiceAgentInterface():
                     audio = self._record_sentence(mic, 0.5, noise=room, already_heard=list(recent))
                     recent.clear()
 
-                if self.listening:
+                if self.listening and audio is not None:
                     self._handle_audio(audio)
                 # Don't hear our own voice: wait until the reply has been spoken, then throw that audio away
-                while self.listening and (self.is_speaking() or self.is_playing()):
+                while self.listening and self._making_sound():
                     self.state = 'speaking'
+                    ignore_until = time.monotonic() + OWN_VOICE_ECHO
                     time.sleep(0.05)
                 mic.flush()
         except Exception as e:
             self.logger.error(f"Listening stopped: {e}")
         finally:
             mic.close()
-            self.listening = False
+            self.listening = self.recording = False
             self.state = 'off'
 
     def _chip_command(self, code):
@@ -1636,16 +1676,28 @@ class VoiceAgentInterface():
                 self._say_prompt(NO_VOICE_PHRASE, NO_VOICE_SOUND)
             return
         level = speech_level(audio)
+        earlier = self.progress if self.progress and self.progress['stage'] != 'done' else None  # still being done
         if level < self.min_command_level:  # too quiet to be meant for the robot: background chatter
             self.logger.info(f"ignored quiet speech: level {level:.0f} (needs {self.min_command_level})")
+            if not earlier:
+                progress = self._begin_progress('hear')
+                self._fail_stage(progress, 'hear')
+                self._set_stage(progress, 'done', "Too quiet to be a command")
             if self.wake_word:  # they did say the wake word, so tell them it wasn't heard
                 self._say_prompt(NO_VOICE_PHRASE, NO_VOICE_SOUND)
             return
         if os.path.exists(HEARD_SOUND):
             self.play_sound(HEARD_SOUND)
         self.state = 'understanding'
+        progress = self._begin_progress('hear')
+        progress['since'] -= len(audio) / 2 / MIC_RATE  # how long they talked for (16 bit samples)
+        self._set_stage(progress, 'speech_to_text', "Turning the sound into words")
         text = self.speech_to_text(audio)
         if not text:
+            self._fail_stage(progress, 'speech_to_text')
+            self._set_stage(progress, 'done', "Couldn't make out any words")
+            if earlier and earlier['stage'] != 'done':
+                self.progress = earlier  # it was only a noise: go back to showing the command still being done
             if self.describe_backends()['speech_to_text'] == 'none':
                 self.say("I can hear you, but I need Moonshine or Vosk installed to understand words.")
             return
@@ -1662,10 +1714,13 @@ class VoiceAgentInterface():
             self.state = 'thinking'
             def respond():
                 try:
-                    line['reply'] = self.process_text(text, speak=True)
+                    line['reply'] = self.process_text(text, speak=True, progress=progress)
                 except Exception as e:
                     self.logger.error(f"command failed: {e}")
+                    self._set_stage(progress, 'done', "Something went wrong")
             threading.Thread(target=respond, daemon=True, name='voice-command').start()
+        else:
+            self._set_stage(progress, 'done', "Heard")
 
     def _call(self, callback, *args):
         """Runs a user callback without letting its errors stop the listening thread."""
@@ -1674,6 +1729,46 @@ class VoiceAgentInterface():
                 callback(*args)
             except Exception as e:
                 self.logger.error(f"Callback {getattr(callback, '__name__', callback)} failed: {e}")
+
+    #-------------------------------------------
+    # Progress: which part of the agent is working on the newest command (the bar on the Voice Agent card)
+    def _begin_progress(self, stage, detail='', typed=False):
+        """Starts following a new command, which the dashboard then shows instead of the last one. Stages are 'hear',
+        'speech_to_text', 'waiting', 'language_model', 'action', 'text_to_speech' and 'done'."""
+        progress = {'stage': stage, 'detail': detail, 'since': time.monotonic(), 'limit': None, 'times': {},
+                    'failed': [], 'typed': typed}
+        self.progress = progress
+        return progress
+
+    def _set_stage(self, progress, stage, detail='', limit=None):
+        """Moves a command on to its next stage, adding up how long the last one took. limit: seconds allowed."""
+        if progress is None or progress['stage'] == 'done':
+            return
+        now = time.monotonic()
+        last = progress['stage']
+        progress['times'][last] = progress['times'].get(last, 0.0) + now - progress['since']
+        progress.update(stage=stage, detail=detail, since=now, limit=limit)
+
+    def _fail_stage(self, progress, stage):
+        if progress is not None and stage not in progress['failed']:
+            progress['failed'].append(stage)
+
+    def get_progress(self):
+        """
+        Where the newest command has got to.
+
+        Returns:
+            dict: {'recording': True while someone is talking, 'stage', 'detail': a short sentence, 'seconds': time in
+                  this stage, 'limit': seconds allowed or None, 'times': {stage: seconds} finished so far, 'failed':
+                  [stages], 'typed'}. 'stage' is None before the first command.
+        """
+        progress = self.progress
+        if progress is None:
+            return {'recording': self.recording, 'stage': None}
+        return {'recording': self.recording, 'stage': progress['stage'], 'detail': progress['detail'],
+                'seconds': round(time.monotonic() - progress['since'], 1), 'limit': progress['limit'],
+                'times': {stage: round(seconds, 1) for stage, seconds in dict(progress['times']).items()},
+                'failed': list(progress['failed']), 'typed': progress['typed']}
 
     #-------------------------------------------
     # Understanding and carrying out commands
@@ -1698,17 +1793,19 @@ class VoiceAgentInterface():
                 'typed': True}
         self.transcript.append(line)
         self.logger.info(f"typed: {text}")
+        progress = self._begin_progress('waiting', typed=True)
 
         def run():
             try:
-                line['reply'] = self.process_text(text, speak=speak)
+                line['reply'] = self.process_text(text, speak=speak, progress=progress)
             except Exception as e:
                 self.logger.error(f"typed command failed: {e}")
+                self._set_stage(progress, 'done', "Something went wrong")
                 line['reply'] = f"Sorry, something went wrong: {e}"
         threading.Thread(target=run, daemon=True, name='typed_command').start()
         return line
 
-    def process_text(self, text, speak=True):
+    def process_text(self, text, speak=True, progress=None):
         """
         Understands a sentence, carries out any commands in it and works out a reply. Used by the listening thread,
         and handy for testing without talking: VOICE.process_text("turn left 90 degrees").
@@ -1716,6 +1813,7 @@ class VoiceAgentInterface():
         Args:
             text (str): What the user said.
             speak (bool, optional): True says the reply out loud.
+            progress (dict, optional): The command's progress so far (_begin_progress). None starts a new one.
 
         Returns:
             str: The reply.
@@ -1726,8 +1824,11 @@ class VoiceAgentInterface():
         with self._number_lock:
             self._command_number += 1
             number = self._command_number
+        if progress is None:
+            progress = self._begin_progress('waiting', typed=True)
         quick = self._quick_command(text)
         if quick == [('stop', {})]:
+            self._set_stage(progress, 'action', "Stopping")
             # "stop" never waits behind another command, and makes the agent drop anything still running or queued
             if hasattr(self.robot, 'override_voice'):
                 self.robot.override_voice()
@@ -1735,16 +1836,17 @@ class VoiceAgentInterface():
             self.history.append({'time': datetime.now().strftime('%H:%M:%S'), 'heard': text, 'reply': reply,
                                  'actions': [{'command': 'stop', 'arguments': {}, 'result': reply}]})
             self.logger.info(f"reply: {reply}  (stop jumped the queue)")
-            if speak:
-                self.say(reply)
+            self._say_reply(reply, speak, progress)
             return reply
 
         # Timing, logged as "timing:" lines in logs/voice.log, to see whether commands queue up behind the LLM
         asked = time.monotonic()
         since = self._override_count()  # a person taking over after this drops the command
         self._brain_waiting += 1
+        self._set_stage(progress, 'waiting', "Waiting for the last command to finish")
         with self._brain_lock:
             self._brain_waiting -= 1
+            self._working = progress
             self._asked_override = since
             self._llm_seconds = []
             waited = time.monotonic() - asked
@@ -1757,11 +1859,8 @@ class VoiceAgentInterface():
             elif number != self._command_number:  # a newer command arrived while this one was queued
                 quick, skipped = [], True
                 reply = "Skipped, because a newer command arrived."
-            elif quick:  # a simple command: do it straight away, without waiting for a language model
-                results = [str(self.run_command(name, **arguments)) for name, arguments in quick]
-                actions += [{'command': name, 'arguments': arguments, 'result': result}
-                            for (name, arguments), result in zip(quick, results)]
-                reply = ' '.join(results)
+            elif quick:  # simple commands: do them straight away, without waiting for a language model
+                reply = self._run_steps(quick, actions, number)
                 self._conversation.extend([{'role': 'user', 'content': text}, {'role': 'assistant', 'content': reply}])
             client, model = (None, None) if quick or reply else self._chat_client()
             if client:
@@ -1771,7 +1870,15 @@ class VoiceAgentInterface():
                     skipped = True
                     reply = "Skipped, because a newer command arrived."
                 except Exception as e:
-                    self.logger.warning(f"language model failed, using keyword commands: {e}")
+                    self._fail_stage(progress, 'language_model')
+                    if actions:  # it failed after acting: keywords would do part of the command a second time
+                        self.logger.warning(f"language model failed after {len(actions)} action(s): {e}")
+                        if not self._overridden():
+                            reply = ' '.join(str(action['result']) for action in actions)
+                            self._conversation.extend([{'role': 'user', 'content': text},
+                                                       {'role': 'assistant', 'content': reply}])
+                    else:
+                        self.logger.warning(f"language model failed, using keyword commands: {e}")
             if reply is None:
                 reply = "I've stopped, because you took over." if self._overridden() else \
                     self._keyword_reply(text, actions)
@@ -1784,9 +1891,21 @@ class VoiceAgentInterface():
                              f"{'skipped' if skipped else 'quick keyword' if quick else 'LLM' if self._llm_seconds else 'keyword fallback'} path, "
                              f"LLM calls [{llm}] s, "
                              f"total {time.monotonic() - asked:.1f}s for {text[:40]!r}")
-        if speak and not skipped:  # a skipped command says nothing: the newer one answers
-            self.say(reply)
+        self._say_reply(reply, speak and not skipped, progress)  # a skipped command says nothing: the newer one answers
         return reply
+
+    def _say_reply(self, reply, speak, progress):
+        """The last stage: says the reply (if the voice is on), then marks the command as done."""
+        if speak and self.speaker_on and reply:
+            self._set_stage(progress, 'text_to_speech', "Saying the reply")
+            self.say(reply, progress=progress)
+        else:
+            if speak:
+                self.say(reply)  # the voice is off: only printed and logged
+            self._set_stage(progress, 'done', self._done_detail(progress))
+
+    def _done_detail(self, progress):
+        return "Done, but the language model didn't answer" if progress and 'language_model' in progress['failed'] else "Done"
 
     def _llm_reply(self, client, model, text, actions, number=None):
         """
@@ -1799,8 +1918,11 @@ class VoiceAgentInterface():
         messages = [{'role': 'system', 'content': SYSTEM_PROMPT.format(name=self.name)}]
         messages += list(self._conversation)
         messages.append({'role': 'user', 'content': text})
+        limit = client.timeout if isinstance(client.timeout, (int, float)) else self.llm_timeout
         for _ in range(5):  # A few rounds of tool calls at most
             started = time.monotonic()
+            self._set_stage(self._working, 'language_model',
+                            "Writing a reply" if actions else "Working out what you want", limit)
             try:
                 response = self._ask_llm(client, number, model=model, messages=messages, tools=tools, temperature=0.3)
             finally:
@@ -1824,6 +1946,7 @@ class VoiceAgentInterface():
                     arguments = json.loads(call.function.arguments or '{}')
                 except json.JSONDecodeError:
                     arguments = {}
+                self._set_stage(self._working, 'action', f"Doing: {call.function.name.replace('_', ' ')}")
                 result = self.run_command(call.function.name, **arguments)
                 actions.append({'command': call.function.name, 'arguments': arguments, 'result': result})
                 messages.append({'role': 'tool', 'tool_call_id': call.id, 'content': str(result)})
@@ -1857,18 +1980,64 @@ class VoiceAgentInterface():
             raise result['error']
         return result['response']
 
-    def _quick_command(self, text):
+    # How a step's result starts when it couldn't be done (see _take_over and run_command)
+    STEP_FAILED = ('Sorry,', "You're driving me", "I'm busy getting")
+
+    def _run_steps(self, steps, actions, number):
         """
-        A short, plain command the keyword matcher is sure about ("stop", "turn left 90 degrees", "open the claw"),
-        so it can be done at once. Questions, chat and anything with more than one step go to the language model.
+        Carries out commands one after another, adding each to actions. The rest are dropped if a person takes over,
+        a newer command arrives or a step can't be done.
 
         Returns:
-            list: [(command name, arguments)], or [] to ask the language model.
+            str: What was done.
         """
+        results = []
+        self._doing_steps = len(steps) > 1
+        try:
+            for n, (name, arguments) in enumerate(steps, 1):
+                if results and self._overridden():
+                    results.append("I've stopped, because you took over.")
+                    break
+                if results and number != self._command_number:
+                    results.append("I left out the rest, because a newer command arrived.")
+                    break
+                self._set_stage(self._working, 'action', f"Doing: {name.replace('_', ' ')}" +
+                                (f" (step {n} of {len(steps)})" if len(steps) > 1 else ''))
+                result = str(self.run_command(name, **arguments))
+                actions.append({'command': name, 'arguments': arguments, 'result': result})
+                results.append(result)
+                if result.startswith(self.STEP_FAILED):
+                    break
+        finally:
+            self._doing_steps = False
+        return ' '.join(results)
+
+    def _quick_command(self, text):
+        """
+        Short, plain commands the keyword matcher is sure about ("stop", "turn left 90 degrees", "move forward 2
+        seconds, then turn around"), so they can be done at once, in order. Questions, chat and anything with a
+        step it isn't sure about go to the language model.
+
+        Returns:
+            list: [(command name, arguments), ...], or [] to ask the language model.
+        """
+        steps = split_steps(text)
+        if len(steps) > 1:
+            matches = [self._quick_step(step) for step in steps]
+            background = list(getattr(self.robot, 'TASKS', [])) + list(getattr(self.robot, 'ROUTINES', []))
+            if all(len(match) == 1 for match in matches) \
+                    and not any(re.search(r"\b(until|unless|again|repeat|times)\b", step) for step in steps) \
+                    and not any(match[0][0] == 'stop' or match[0][0] in background for match in matches[:-1]):
+                return [match[0] for match in matches]  # (a stop or a task that keeps running can only come last)
+        return self._quick_step(text)
+
+    def _quick_step(self, text):
+        """_quick_command for one step."""
         text = normalise_command(text)
         if not text or len(text.split()) > 7:
             return []
-        if re.search(r"\b(and|then|after|before|why|how|who|when|where|which|what|joke|story|explain|if|could|would|should|tell)\b", text):
+        if re.search(r"\b(and|then|after|before|why|how|who|when|where|which|what|joke|story|explain|if|could|would|should|tell"
+                     r"|don't|dont|not|never)\b", text):
             return []
         matches = self._match_keywords(text)
         if any(name in ('greet', 'describe_view') for name, _ in matches):
@@ -1882,6 +2051,7 @@ class VoiceAgentInterface():
             return "Sorry, I don't know how to do that yet."
         results = []
         for name, arguments in matches:
+            self._set_stage(self._working, 'action', f"Doing: {name.replace('_', ' ')}")
             result = self.run_command(name, **arguments)
             actions.append({'command': name, 'arguments': arguments, 'result': result})
             results.append(str(result))
@@ -2184,7 +2354,9 @@ class VoiceAgentInterface():
         if refusal:
             return refusal
         seconds = min(float(seconds or 2.0), 5.0)  # Safety limit for spoken commands
-        robot.move(seconds, linear_x=DRIVE_SPEED, angular_z=DRIVE_TURN_SPEED * (1 if direction == 'left' else -1))
+        turn = getattr(robot, 'TURN_SPEED', DRIVE_TURN_SPEED)
+        robot.move(seconds, linear_x=getattr(robot, 'DRIVE_SPEED', DRIVE_SPEED),
+                   angular_z=turn if direction == 'left' else -turn)
         return f"I drove {direction} for {seconds:g} seconds."
 
     def _colour_names(self):

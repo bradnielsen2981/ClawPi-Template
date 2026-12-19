@@ -1,5 +1,5 @@
 #----------------------------------------------------------------------------
-# Robot settings saved in the database's `config` table (see CONFIG_PLAN.md).
+# Robot settings saved in the database's `config` table.
 #
 # Every setting has a key '<owner>.<name>' (e.g. 'camera.gamma', 'detect_face.confidence_level'), a type that
 # decides which card it shows on (interface, detector or general), a datatype, limits and a label for the page.
@@ -17,6 +17,7 @@ import json, os, sys, threading
 
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 from loggerinterface import get_logger
+from movementlimits import MIN_DRIVE_CM, MAX_DRIVE_CM, MIN_TURN_DEG, MAX_TURN_DEG # the robot's safe speeds
 
 TYPES = ('interface', 'detector', 'general')
 DATATYPES = ('int', 'float', 'bool', 'text', 'choice')
@@ -54,6 +55,16 @@ DEFAULTS = [
             description='Longer lets you pause while you speak'),
     setting('voice.llm_timeout', 'interface', 'int', 8, 'Language model timeout (s)', 2, 30, 1,
             description='Wait this long for the AI, then use keywords'),
+
+    # Movement. The sliders stop at the robot's safe limits (movementlimits.py), which ClawPi also enforces.
+    setting('movement.button_drive_speed', 'interface', 'int', 15, 'Drive speed (cm per second)', MIN_DRIVE_CM, MAX_DRIVE_CM, 1,
+            description='How fast the buttons and routines drive'),
+    setting('movement.button_turn_speed', 'interface', 'int', 29, 'Turn speed (degrees per second)', MIN_TURN_DEG, MAX_TURN_DEG, 1,
+            description='90 = a quarter turn every second'),
+    setting('movement.drive_speed', 'interface', 'int', 20, 'Drive speed (cm per second)', MIN_DRIVE_CM, MAX_DRIVE_CM, 1,
+            description='Used when no speed is given'),
+    setting('movement.turn_speed', 'interface', 'int', 57, 'Turn speed (degrees per second)', MIN_TURN_DEG, MAX_TURN_DEG, 1,
+            description='90 = a quarter turn every second'),
 
     # Detectors: '<detector>.<attribute>' is set straight onto CAMERA.detectors['<detector>']
     setting('detection.expire_time', 'detector', 'float', 1.0, 'Keep detections for (s)', 0, 5, 0.1,
