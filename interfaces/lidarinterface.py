@@ -253,6 +253,25 @@ class LidarInterface():
                     best_angle, best_distance = wrap_angle(candidate), free
         return None if best_angle is None else {'angle': best_angle, 'distance': round(best_distance, 3)}
 
+    def get_way_out(self, distance, width=60):
+        """
+        The most open direction to turn to when something is in the way. It looks up to 120 degrees to each side first,
+        so the robot only goes back the way it came if there is nothing else.
+
+        Args:
+            distance (float): Metres that must be free in that direction.
+            width (float, optional): How wide the free area must be in degrees. Defaults to 60.
+
+        Returns:
+            dict: {'angle': degrees, 'distance': metres of free space}, or None if the robot is closed in or there is
+                  no recent scan.
+        """
+        for furthest in (120, 180):
+            way = self.get_clearest_direction(width, -furthest, furthest)
+            if way is not None and way['distance'] > distance:
+                return way
+        return None
+
     def get_points(self):
         """
         The newest scan as x, y points around the robot.

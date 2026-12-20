@@ -218,9 +218,15 @@ Run `tests/check_directions.py` (the robot moves) and write down the results at 
 
 ### 1.3 Routine `wander` (from `lidar_controller` mode 1)
 - **File:** `robot_routines/wander.py`
-- **Settings:** `timelimit=60`, `speed=0.15`, `distance=0.35`
-- **Logic:** drive forward. When the front arc is blocked, turn toward `get_clearest_direction()`, at a reduced
-  forward speed like Hiwonder (`speed / 6`). If both sides are blocked, turn about 180°.
+- *Written, and passing the tests (with a pretend robot driving round a pretend room). Still to do: the test on the
+  real robot.*
+- **Settings:** `timelimit=60`, `speed=0.15`, `distance=40` (cm from the lidar)
+- **Logic:** drive forward. When the front arc is blocked, stop and turn toward `LIDAR.get_way_out()`: the most open
+  direction up to 120 degrees each way, or behind if there is nothing there. Wait if the robot is closed in. It turns on
+  the spot instead of creeping forward like Hiwonder, which leaves more room for the claw. `avoid_obstacles` uses the
+  same `get_way_out()`.
+- **Compared with `explore`:** `explore` is a small example behaviour that always turns by the same angle. `wander` is a
+  routine, so any behaviour can call it, and it chooses where to turn.
 - **Done when:** it roams a room for 60 s without touching anything.
 
 ### 1.4 Routine `follow_nearest` (from `lidar_controller` mode 2)

@@ -13,8 +13,7 @@ import time
 
 from .base import Behaviour
 
-MARGIN = 5           # cm further than distance that has to be free before it lets go, so it doesn't start again at once
-FORWARD_ANGLES = 120 # it looks this far to each side for a way out first, so it doesn't just go back the way it came
+MARGIN = 5 # cm further than distance that has to be free before it lets go, so it doesn't start again at once
 
 
 class AvoidObstacles(Behaviour):
@@ -52,7 +51,7 @@ class AvoidObstacles(Behaviour):
 
     def act(self):
         while self.keep_going() and not self.is_clear():
-            way = self.way_out() if self.action == 'steer' else None
+            way = self.robot.LIDAR.get_way_out((self.distance + MARGIN) / 100, self.width) if self.action == 'steer' else None
             if way is None:
                 time.sleep(0.05) # nothing to do but wait (the wheels are already stopped)
                 continue
@@ -64,11 +63,3 @@ class AvoidObstacles(Behaviour):
     def is_clear(self):
         """True if there is enough space in front to drive on. False if the lidar has no readings."""
         return self.robot.LIDAR.is_clear((self.distance + MARGIN) / 100, 0, self.width)
-
-    def way_out(self):
-        """The most open direction, {'angle', 'distance'}, or None if the robot is closed in."""
-        for furthest in (FORWARD_ANGLES, 180):
-            way = self.robot.LIDAR.get_clearest_direction(self.width, -furthest, furthest)
-            if way is not None and way['distance'] * 100 > self.distance + MARGIN:
-                return way
-        return None

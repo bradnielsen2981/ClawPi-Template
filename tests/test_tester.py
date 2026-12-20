@@ -36,7 +36,7 @@ class Folders(unittest.TestCase):
     def test_real_folders(self):
         self.assertEqual((robot_routines.ERRORS, robot_behaviours.ERRORS), ([], []))
         self.assertEqual(robot_routines.Routines.ROUTINES,
-                         ['face_tracking', 'follow_line_sensors', 'move_direction_until_detection', 'move_toward_colour_detected'])
+                         ['face_tracking', 'follow_line_sensors', 'move_direction_until_detection', 'move_toward_colour_detected', 'wander'])
         self.assertEqual(sorted(robot_behaviours.BEHAVIOURS), ['automated_search', 'avoid_obstacles', 'explore', 'stay_within_quadrant'])
         self.assertEqual(sorted(robot_behaviours.GOAL_BEHAVIOURS), ['automated_search', 'explore'])
 
