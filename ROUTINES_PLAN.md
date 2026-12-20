@@ -252,10 +252,17 @@ Run `tests/check_directions.py` (the robot moves) and write down the results at 
   robot.*
 - **Settings:** `timelimit=120`, `radius=80` (cm from the lidar), `alarm=True`
 - **Logic:** stay in place. When something comes within `radius`, in any direction, beep, light the LEDs red, show
-  the `evil` face (the LCD has no `angry` one) and turn to face it, steering all the time (PID on the angle) so that it keeps up with something moving. The alarm ends once
-  nothing has been close for 1 s.
+  the `evil` face (the LCD has no `angry` one) and turn to face it, steering all the time (PID on the angle) so that it
+  keeps up with something moving. The alarm ends once nothing has been close for 1 s.
 - **Watch out for:** walls and furniture within `radius` count too. Use an open space or a smaller `radius`.
 - **Done when:** it turns to face a person walking round it.
+
+---
+
+**Where we are (20 December 2026):** all of Phase 1 is written and passes the tests with a pretend robot. Next: test it
+on the real robot, `guard` first (it only turns on the spot, and shows whether the lidar's left and right are correct),
+then `follow_nearest`, `wander`, `avoid_obstacles` and `follow_line_sensors`. After that, start Phase 2 with 2.1
+`follow_colour`.
 
 ---
 
