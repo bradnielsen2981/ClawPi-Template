@@ -231,18 +231,30 @@ Run `tests/check_directions.py` (the robot moves) and write down the results at 
 
 ### 1.4 Routine `follow_nearest` (from `lidar_controller` mode 2)
 - **File:** `robot_routines/follow_nearest.py`
-- **Settings:** `timelimit=60`, `keep_distance=0.4`, `max_speed=0.2`, `search_width=120`
+- *Written, and passing the tests (with a pretend robot following a moving box). Still to do: the test on the real
+  robot, which may need `TURN_KP` and `DRIVE_KP` at the top of the file adjusting.*
+- **Settings:** `timelimit=60`, `keep_distance=40` (cm from the lidar), `max_speed=0.2`, `search_width=120`
 - **Logic:**
   - Find the nearest point in the front `search_width` with `LIDAR.get_nearest`.
-  - Turn toward its angle (PID on the angle) and drive to hold `keep_distance` (PID on the distance).
+  - Turn toward its angle (PID on the angle) and drive to hold `keep_distance` (PID on the distance). Only turn, without
+    driving, until it is within 45 degrees of straight ahead.
+  - Back away if it comes too close, unless there is something within 30 cm behind.
   - If nothing is within 1.5 m, stop and wait.
-- **Done when:** it follows a person's legs or a box pulled along at walking pace.
+- **Watch out for:**
+  - It can't tell a person from a wall or furniture. It follows whatever is nearest.
+  - With `avoid_obstacles` playing, `keep_distance` has to be more than that behaviour's `distance`.
+- **Done when:** it follows a person's legs or a box pulled along slowly. (Its top speed, 0.3 m/s, is well below
+  walking pace.)
 
 ### 1.5 Routine `guard` (from `lidar_controller` mode 3)
 - **File:** `robot_routines/guard.py` (a routine, because it drives the wheels while there's no task)
-- **Settings:** `timelimit=120`, `radius=0.8`
-- **Logic:** stay in place. When something comes within `radius`, rotate to face it with `rotate_degrees`. It
-  could also beep and show an `angry` face on the LCD.
+- *Written, and passing the tests (with a pretend robot and a box moving round it). Still to do: the test on the real
+  robot.*
+- **Settings:** `timelimit=120`, `radius=80` (cm from the lidar), `alarm=True`
+- **Logic:** stay in place. When something comes within `radius`, in any direction, beep, light the LEDs red, show
+  the `evil` face (the LCD has no `angry` one) and turn to face it, steering all the time (PID on the angle) so that it keeps up with something moving. The alarm ends once
+  nothing has been close for 1 s.
+- **Watch out for:** walls and furniture within `radius` count too. Use an open space or a smaller `radius`.
 - **Done when:** it turns to face a person walking round it.
 
 ---
