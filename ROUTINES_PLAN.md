@@ -179,32 +179,41 @@ Run `tests/check_directions.py` (the robot moves) and write down the results at 
 
 ### 1.1 Behaviour `avoid_obstacles` (from `lidar_controller` mode 1)
 - **File:** `robot_behaviours/avoid_obstacles.py`
-- **Settings:** `distance=0.25` (m), `width=60` (degrees of the front arc), `action='steer'` or `'stop'`
-- **Logic:** `wants_control()` is True when `LIDAR.is_clear(distance, 0, width)` is False and the robot is moving
-  forward (the commanded velocity has linear x > 0). It stays True until the `act()` lasts until the way is clear, and does one of:
+- *Written, and passing the tests (with a pretend robot driving round a pretend room). Still to do: the test on the
+  real robot.*
+- **Settings:** `distance=35` (cm from the lidar), `width=60` (degrees of the front arc), `action='steer'` or `'stop'`.
+  25 cm was too close: scans come about 6 times a second, and the claw is in front of and below the lidar.
+- **Logic:** `wants_control()` is True when something is closer than `distance` in the front arc and the robot is
+  driving forward, or when the lidar has stopped giving readings. `act()` lasts until the way is clear, and does one of:
   - `stop`: stop and wait. The behaviour it interrupted starts again once the way is clear. At a wall that is never,
     so `steer` is the better choice with a goal behaviour.
-  - `steer`: also turn toward `get_clearest_direction()` until the front arc is clear.
+  - `steer`: turn toward `get_clearest_direction()`, up to 120 degrees each way, or behind if there is nothing there.
+    Wait if the robot is closed in.
 - **Watch out for:**
-  - Never block reversing away from something.
-  - Allow up to 1 s for the lidar to start (the `LIDAR` property starts it).
-  - Don't let `move_toward_colour_detected` and later routines fight with it.
+  - Reversing is never blocked, but reversing and sliding sideways aren't protected either.
+  - The lidar is started before anything may drive. Without it the behaviours don't play.
+  - A goal that drives right up to something (`move_toward_colour_detected`, and picking up in Phase 4) needs a smaller
+    `distance`, or this turned off.
 - **Done when:** a goal behaviour driving at a wall is turned away short of it and carries on. With `action='stop'` it
   waits, then starts again once the wall is moved.
   (It doesn't act during manual driving, see 0.3.)
 
 ### 1.2 Routine `follow_line_sensors` (from `line_infrared_following`)
 - **File:** `robot_routines/follow_line_sensors.py`
+- *Written, and passing the tests (with a pretend robot on pretend tape). Still to do: the test on the real robot,
+  which may need `CURVE`, `FORWARD_DISTANCE` and the turn angles at the top of the file adjusting.*
 - **Settings:** `timelimit=60`, `speed=0.15`, `at_junction='stop'`, `'straight'`, `'left'` or `'right'`,
   `mode='dark_line'`
 - **Logic:**
-  - Steer in proportion to `get_line_position()`, from -1 to 1.
-  - Slow down when the line is near the edge of the sensors.
-  - On `is_junction()`, confirmed over 3 or more readings in a row: carry out `at_junction`. Hiwonder's values
-    for the turn are `TURN_DURATION` 3.5 s and `TURN_SPEED` -1.45, from `line_infrared_following.py`.
-  - If the line is lost: creep forward for 0.5 s, then sweep left and right, then stop.
-- **Conflicts:** it can't run with `stay_within_quadrant`, which treats any line as a boundary. Refuse to start,
-  or switch that behaviour off while running.
+  - Steer in proportion to the line's position, from -1 to 1, and slow down when it is near the edge of the sensors.
+  - On a junction, confirmed over 3 readings in a row: carry out `at_junction`. To turn, it drives on until its middle
+    is over the junction, then turns until the middle sensors see the next line. (Hiwonder does the same.)
+  - If the line is lost: creep forward for 0.5 s if it was in the middle, then look up to 90 degrees to the side it
+    went off to, then the other side, then stop. The result says why it ended.
+- **Watch out for:**
+  - A square corner looks like a junction, so a loop needs curved corners, or `at_junction='left'` or `'right'`.
+  - In the air the sensors see dark, so it sees a junction at once. It can't be tested with the wheels off the floor.
+- **Conflicts:** it can't run with `stay_within_quadrant`, which treats any line as a boundary. It refuses to start.
 - **Done when:** it does one lap of a taped loop at 0.15 m/s and stops at a crossing.
 
 ### 1.3 Routine `wander` (from `lidar_controller` mode 1)

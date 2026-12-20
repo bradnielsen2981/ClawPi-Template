@@ -49,9 +49,4 @@ class StayWithinQuadrant(Behaviour):
         robot = self.robot
         self.boundaries_hit += 1
         robot.move_backward(self.reverse_distance / self.reverse_speed, speed=self.reverse_speed)
-        try:
-            robot.rotate_degrees(-self.degrees) # rotate_degrees counts anticlockwise as positive
-        except RuntimeError as e: # no odometry: turn for the time it should take instead
-            self.logger.warning(f"rotate_degrees failed ({e}), turning by time instead")
-            seconds = abs(self.degrees) / 57.3 / robot.default_turn_speed # 57.3 degrees per radian
-            robot.rotate(seconds, 'clockwise' if self.degrees > 0 else 'anticlockwise')
+        robot.turn_by(-self.degrees) # turn_by counts anticlockwise as positive

@@ -158,6 +158,9 @@ class ClawPi:
     data has arrived yet).
     """
 
+    # The last wheel command: (forward m/s, left m/s, anticlockwise rad/s), or None after set_motor_speeds()
+    velocity = (0.0, 0.0, 0.0)
+
     def __init__(self, node_name='clawpi_interface', default_speed=0.2,
                  default_turn_speed=1.0):
         self.hardware_logger = get_logger('ClawPi') # logs/clawpi.log
@@ -325,6 +328,7 @@ class ClawPi:
         msg.angular.z = safe_turn
         with self._drive_lock:
             self._cmd_vel_pub.publish(msg)
+            self.velocity = (msg.linear.x, msg.linear.y, msg.angular.z)
             self._auto_stop_at = time.monotonic() + AUTO_STOP_SECONDS if (x or y or turn) else None
 
     def _auto_stop_loop(self):
@@ -336,6 +340,7 @@ class ClawPi:
                         continue
                     self._cmd_vel_pub.publish(Twist())
                     self._auto_stop_at = None
+                    self.velocity = (0.0, 0.0, 0.0)
                 message = f"Stopped automatically: no movement command for {AUTO_STOP_SECONDS:g} seconds"
                 self.hardware_logger.warning(message)
                 print(message)
@@ -398,6 +403,7 @@ class ClawPi:
         with self._drive_lock:
             self._cmd_vel_pub.publish(Twist())
             self._auto_stop_at = None
+            self.velocity = (0.0, 0.0, 0.0)
 
     def cancel_motion(self):
         """Stops the wheels and cuts short any move() or rotate_degrees() running on another thread."""
@@ -476,6 +482,22 @@ class ClawPi:
         finally:
             self.stop()
 
+    def turn_by(self, degrees, speed=None):
+        """Turns on the spot by an angle (positive = left), like rotate_degrees(), but if there is no odometry it turns
+        for the time it should take instead of failing."""
+        speed = abs(speed if speed is not None else self.default_turn_speed)
+        try:
+            self.rotate_degrees(degrees, speed=speed)
+        except RuntimeError as e:
+            self.hardware_logger.warning(f"rotate_degrees failed ({e}), turning by time instead")
+            self.rotate(abs(math.radians(degrees)) / speed, 'anticlockwise' if degrees > 0 else 'clockwise', speed=speed)
+
+    @property
+    def driving_forward(self):
+        """True if the last wheel command drives forward at all (also diagonally or in a curve). Also True after
+        set_motor_speeds(), because where that goes isn't known."""
+        return self.velocity is None or self.velocity[0] > 0
+
     def set_motor_speeds(self, m1, m2, m3, m4):
         """Set the four wheel motors directly in revolutions per second.
 
@@ -495,6 +517,7 @@ class ClawPi:
         msg.data = [MotorState(id=i + 1, rps=float(v)) for i, v in enumerate((m1, m2, m3, m4))]
         with self._drive_lock:
             self._motor_pub.publish(msg)
+            self.velocity = None if any((m1, m2, m3, m4)) else (0.0, 0.0, 0.0)
             self._auto_stop_at = time.monotonic() + AUTO_STOP_SECONDS if any((m1, m2, m3, m4)) else None
 
     def stop_motors(self):

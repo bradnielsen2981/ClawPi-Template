@@ -74,7 +74,7 @@ class Behaviours(unittest.TestCase):
         return self.robot.run_state()['in_control']
 
     def test_more_important_one_interrupts_then_goal_starts_again(self):
-        _, watcher, goal = self.play('watcher', 'goal')
+        _, watcher, goal = self.play(('watcher', {'seconds': 0.5}), 'goal')
         self.assertEqual((self.in_control, self.robot.task, self.robot.routine), ('goal', 'goal', 'drive'))
         watcher.wanted = True
         time.sleep(0.15)
@@ -82,10 +82,10 @@ class Behaviours(unittest.TestCase):
         self.assertEqual((state['in_control'], state['reason'], self.robot.routine), ('watcher', 'told to', 'Ready'))
         began = self.robot._manager.in_control.thread.name
         since = time.monotonic()
-        time.sleep(0.04)
+        time.sleep(0.2) # a few wheel commands
         self.assertFalse(self.robot.moved_since(since, 'behaviour goal')) # only the watcher drives
         self.assertTrue(self.robot.moved_since(since, began))
-        time.sleep(0.25)
+        time.sleep(0.4)
         self.assertEqual((self.in_control, goal.starts, watcher.acts), ('goal', 2, 1))
         self.assertTrue(self.robot.moving)
         self.assertEqual(self.robot.CAMERA.on, ['detect_line']) # detectors were put back in between

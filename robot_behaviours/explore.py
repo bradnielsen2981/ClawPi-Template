@@ -34,4 +34,4 @@ class Explore(Behaviour):
             if ahead is None:
                 raise RuntimeError("the lidar has stopped giving readings, so exploring isn't safe")
             if ahead < self.distance / 100: # it stopped for something, not for the time
-                robot.rotate_degrees(self.degrees)
+                robot.turn_by(self.degrees)
