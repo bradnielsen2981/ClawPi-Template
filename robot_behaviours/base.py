@@ -1,82 +1,81 @@
 # -*- coding: utf-8 -*-
-# The base class every robot behaviour is built on.
+# The base class every robot behaviour is built on. A behaviour has two parts:
 #
-# A behaviour is robot code that keeps running in the background on its own thread, on top of whatever task or
-# routine the robot is doing (e.g. "never cross a line", "back away from walls"). Turn one on with
-# ROBOT.add_behaviour('name', setting=value) and off with ROBOT.remove_behaviour('name').
+#   wants_control()   WHEN should it act? A quick check, about 50 times a second. Say yes by returning True, or better a
+#                     short reason such as "line seen", which is shown on the dashboard.
+#   act()             WHAT does it do? This may take as long as it likes and can call routines: self.robot.name(...)
 #
-# To make a new behaviour: copy stay_within_quadrant.py, give the class a new name, fill in check(), and add the
-# class to BEHAVIOUR_CLASSES in __init__.py.
-
-import threading
+# The behaviours are in order of importance. When several want control, the most important one gets the wheels and the
+# others wait. If a more important one wants control part way through act(), act() is stopped, and later starts again
+# from the top. So keep anything worth remembering on self, e.g. self.holding_block = True.
+#
+# There are two kinds:
+#   A goal behaviour, e.g. automated_search, has only an act(). It always wants control, until act() gets to its end.
+#   A background behaviour, e.g. stay_within_quadrant, has a wants_control() too.
+#
+# To make one: copy one of the files, and give the class and its 'name' new names. It is found by itself (press Reload
+# on the dashboard's Robot Tester card). How the choice is made is in interfaces/behaviourmanager.py.
+import inspect
 
 from loggerinterface import get_logger
 
 
 class Behaviour():
-    name = None   # The name used with ROBOT.add_behaviour, e.g. 'stay_within_quadrant'
-    rate_hz = 50  # How many times a second check() is called
+    name = None         # e.g. 'stay_within_quadrant'
+    priority = 50       # its place in the dashboard's list to start with: 1 = most important. Goals go last by themselves.
+    uses_wheels = True  # False: it never drives or calls routines, so it can act alongside the behaviour in control
 
     def __init__(self, robot, **settings):
         """
         Args:
             robot (RobotInterface): The robot this behaviour controls.
-            **settings: The behaviour's own settings, passed on from add_behaviour (see each behaviour's setup()).
+            **settings: The behaviour's own settings (see each behaviour's setup()).
         """
         self.robot = robot
         self.logger = get_logger('Robot.' + type(self).__name__) # logs/robot.log
-        self._quit = threading.Event()
-        self._thread = None
+        self.timelimit = None # seconds keep_going() allows, None for no limit. setup() can set it.
+        self._endtime = float('inf')
         self.setup(**settings)
 
+    #---FILL THESE IN-----------------------------------------------------------------------
     def setup(self, **settings):
         """Stores the behaviour's settings. Override this to give the behaviour its own settings."""
         if settings:
             raise TypeError(f"{self.name} has no settings called {', '.join(settings)}")
 
-    def check(self):
-        """Called rate_hz times a second on the behaviour's own thread. Override this to do the work."""
-        raise NotImplementedError
-
-    def start(self):
-        """Starts the behaviour's thread."""
-        self._quit.clear()
-        self._thread = threading.Thread(target=self._loop, name=f"behaviour {self.name}", daemon=True)
-        self._thread.start()
-        self.logger.info(f"{self.name} started")
-
-    def stop(self, timeout=3.0):
+    def wants_control(self):
         """
-        Asks the behaviour's thread to finish and waits for it (up to timeout seconds).
+        Should this behaviour act now? Keep it quick: no waiting, no driving and no sleeping.
 
         Returns:
-            bool: True if the thread has finished.
+            bool or str: A reason such as "line seen" (or True) to act, False if not.
         """
-        self._quit.set()
-        if self._thread is not None and self._thread is not threading.current_thread():
-            self._thread.join(timeout)
-            if self._thread.is_alive():
-                return False
-        self.logger.info(f"{self.name} stopped")
         return True
 
-    @property
-    def stopping(self):
-        """True once stop() has been called: a long check() should finish as soon as it sees this."""
-        return self._quit.is_set()
+    def act(self):
+        """Does the behaviour's job from start to finish. Use keep_going() as the check in any loop."""
+        raise NotImplementedError
 
-    @property
-    def running(self):
-        """True while the behaviour's thread is going."""
-        return self._thread is not None and self._thread.is_alive() and not self._quit.is_set()
+    #---USE THESE---------------------------------------------------------------------------
+    def keep_going(self):
+        """The loop check for act(). Waits while the robot is paused, and is False when the time limit is up. (Stop, or a
+        more important behaviour, ends act() here too.)"""
+        self.robot.wait_while_paused()
+        return self.robot.run_clock() < self._endtime and (not self.uses_wheels or self.robot.task == self.name)
 
-    def _loop(self):
-        period = 1.0 / self.rate_hz
-        while not self._quit.wait(period):
-            try:
-                self.check()
-            except Exception as e:
-                # A safety behaviour that has stopped working is dangerous, so the whole robot shuts down
-                self._quit.set()
-                self.robot.emergency_shutdown(f"behaviour {self.name} crashed: {e}")
-                return
+    #---USED BY THE MANAGER AND THE DASHBOARD-----------------------------------------------
+    def begin(self):
+        """Called once when Play is pressed, so the time limit isn't started again after an interruption."""
+        if self.timelimit is not None:
+            self._endtime = self.robot.run_clock() + self.timelimit
+
+    @classmethod
+    def is_goal(cls):
+        """True for a goal behaviour: one without its own wants_control()."""
+        return cls.wants_control is Behaviour.wants_control
+
+    @classmethod
+    def about(cls):
+        """What it does: the first paragraph of the class's docstring."""
+        text = inspect.cleandoc(cls.__dict__.get('__doc__') or cls.name.replace('_', ' '))
+        return ' '.join(text.split('\n\n')[0].split())

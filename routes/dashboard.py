@@ -1,5 +1,5 @@
 # The Dashboard page and its cards that drive the robot: the hold-down buttons (movement, claw, camera pan/tilt),
-# Stop, face tracking, the Sensors card and the SLAM Map card.
+# Stop, Pause, Resume, the Sensors card and the SLAM Map card.
 # (The camera and detection routes, which the Configure Robot page uses too, are in routes/camera.py.)
 
 import threading, time
@@ -16,7 +16,7 @@ def dashboard():
         return redirect('/')
     return render_template('dashboard.html', robot_loaded=1 if get_robot() else 0, is_admin=is_admin())
 
-# Stop: ends the task, the routine, any behaviour's manoeuvre, any held dashboard button and any spoken command
+# Stop: ends the behaviours, the routine, any held dashboard button and any spoken command
 @bp.route('/stop', methods=['GET','POST'])
 def stop():
     current_app.logger.info('stopping robot')
@@ -24,20 +24,24 @@ def stop():
     if robot:
         robot.override_voice() # also drops spoken commands still running or queued
         robot.stop_task()
+        return jsonify({'message':'stop', **robot.run_state()})
     return jsonify({'message':'stop'})
 
-# Start the face tracking routine (robot_routines/face_tracking.py): the camera pans and tilts to keep
-# the biggest face in the middle of the picture. It runs on its own thread; Stop ends it.
-FACE_TRACKING_TIMELIMIT = 300 # seconds before tracking stops by itself
-
-@bp.route('/start_face_tracking', methods=['GET','POST'])
-def start_face_tracking():
+# Pause: the wheels stop and the task or routine waits. Driving by hand pauses it too (see hold_action).
+@bp.route('/pause', methods=['POST'])
+def pause():
     robot = get_robot()
     if not robot:
         return jsonify({'message':'robot not loaded'})
-    robot.start_routine('face_tracking', timelimit=FACE_TRACKING_TIMELIMIT)
-    return jsonify({'message':'face tracking started'})
+    return jsonify({'message':'paused' if robot.pause() else 'nothing to pause', **robot.run_state()})
 
+# Resume: it carries on from where it was
+@bp.route('/resume', methods=['POST'])
+def resume():
+    robot = get_robot()
+    if not robot:
+        return jsonify({'message':'robot not loaded'})
+    return jsonify({'message':'resumed' if robot.resume() else 'nothing to resume', **robot.run_state()})
 
 # HOLD-DOWN BUTTONS (movement, claw, camera pan/tilt)------------------------------------
 # The dashboard sends /hold every 0.5 s while a button is held and /release when it is let go.
@@ -69,7 +73,7 @@ def hold():
     if not robot.hold_action(action):
         return jsonify({'message':'unknown action'}), 400
     pan, tilt = robot.get_camera_angles()
-    return jsonify({'message':'holding', 'action':action, 'pan':pan, 'tilt':tilt})
+    return jsonify({'message':'holding', 'action':action, 'pan':pan, 'tilt':tilt, **robot.run_state()})
 
 @bp.route('/release', methods=['POST'])
 def release():
@@ -85,7 +89,7 @@ def release():
 
 # SENSORS CARD---------------------------------------------------------------------------
 # Battery voltage, IMU and the 4 channel line follower under the robot. Both pages poll this every second: it also
-# tells them the routine (for face tracking) and why the robot shut itself down, if it did.
+# tells them what is running and why the robot shut itself down, if it did.
 @bp.route('/sensor_data', methods=['GET'])
 def sensor_data():
     robot = get_robot()
@@ -97,7 +101,8 @@ def sensor_data():
                     'board_online':robot.board_online(), # False: the motor board has gone quiet (see clawpiinterface)
                     'imu':imu and {'rpy':imu['rpy'], 'accel':imu['accel'], 'gyro':imu['gyro']},
                     'line':robot.LINE_FOLLOWER.get_line_data(), # sensors, on_line, position, junction
-                    'task':robot.task, 'routine':robot.routine, 'behaviours':list(robot.behaviours)})
+                    'task':robot.task, 'routine':robot.routine,
+                    **robot.run_state()}) # what is running and whether it is paused
 
 
 # SLAM MAP CARD---------------------------------------------------------------------------

@@ -119,31 +119,6 @@ async function heartbeat()
 }
 setInterval(heartbeat, 15000);
 
-//---FACE TRACKING--------------------------------------------------------------------
-var face_tracking_on = false;
-// face_tracking_on follows the robot's routine (from /sensor_data). There is no Track face button on the pages any
-// more (tracking is started by voice); the code below still drives one if a page adds it back.
-var face_tracking_button = document.getElementById('face_tracking_button');
-function show_face_tracking(on)
-{
-    face_tracking_on = on;
-    if (!face_tracking_button) { return; }
-    face_tracking_button.className = 'btn ' + (on ? 'btn-primary' : 'btn-outline-primary');
-    face_tracking_button.innerHTML = '<i class="fa-solid ' + (on ? 'fa-stop' : 'fa-face-smile') +
-                                     '" aria-hidden="true"></i> ' + (on ? 'Stop tracking' : 'Track face');
-    face_tracking_button.setAttribute('aria-label', on ? 'Stop face tracking' : 'Start face tracking');
-}
-if (face_tracking_button) face_tracking_button.onclick = async function () {
-    end_hold();
-    if (face_tracking_on) { show_face_tracking(false); await post('/stop', {}); }
-    else {
-        // Tracking turns face detection on, so light up its button straight away (the poll keeps it in step)
-        show_face_tracking(true);
-        if (detect_groups.people) { show_people_model(detect_groups.people, 'face'); set_button_state(detect_groups.people, true); }
-        await post('/start_face_tracking', {});
-    }
-};
-
 //---SENDING TO THE SERVER------------------------------------------------------------
 // Posts form fields to a Flask route and returns its JSON reply (or {message: ...} if it failed)
 async function post(url, fields)
@@ -215,7 +190,9 @@ var hold_seq = Date.now();    // numbers every hold/release so the robot ignores
 async function send_hold(url, fields)
 {
     fields.seq = ++hold_seq;
-    return await post(url, fields);
+    var reply = await post(url, fields);
+    show_run_state(reply); // driving by hand pauses whatever is running
+    return reply;
 }
 
 function start_hold(button)
@@ -373,8 +350,6 @@ document.querySelectorAll('.detect-group').forEach(function (group) {
     // The main button turns the detection on or off
     group.querySelector('.detect-toggle').addEventListener('click', function () {
         var turning_on = group.dataset.on !== '1';
-        // Turning people detection off also stops face tracking (the routine sees face detection go off and ends)
-        if (!turning_on && group.dataset.detector === 'people' && face_tracking_on) { show_face_tracking(false); }
         send_detection(group, turning_on);
     });
 
@@ -384,8 +359,6 @@ document.querySelectorAll('.detect-group').forEach(function (group) {
             var panel = input.closest('.people-options');
             if (input.classList.contains('people-model')) {
                 show_people_model(group, input.value);
-                // Switching away from face while tracking ends the tracking (its face detection is turned off)
-                if (input.value !== 'face' && face_tracking_on && group.dataset.on === '1') { show_face_tracking(false); }
             } else if (input.classList.contains('gesture-all')) {
                 panel.querySelectorAll('input.gesture').forEach(function (box) { box.checked = input.checked; });
             } else if (panel) {
@@ -520,8 +493,32 @@ function show_detection_data(detectors, data)
     detection_raw.textContent = JSON.stringify(data, null, 2);
 }
 
+//---RUN BAR (Pause, Resume and Stop)-----------------------------------------------
+// Any reply with the robot's run_state() in it goes to show_run_state, which tells every card that shows it
+var run_state_hooks = [show_run_bar];
+function show_run_state(state)
+{
+    if (state.running === undefined) { return; } // a reply without it, e.g. the request failed
+    run_state_hooks.forEach(function (fn) { fn(state); });
+}
+// The bar floats at the bottom of the page while something runs. The Dashboard's Robot Tester card has its own buttons.
+function show_run_bar(state)
+{
+    if (document.getElementById('tester_card')) { return; }
+    run_bar.hidden = !state.running;
+    if (!state.running) { return; }
+    var name = state.running.replace(/_/g, ' '), reason = state.pause_reason;
+    run_bar_text.textContent = reason ? 'Paused: ' + name + (reason == 'button' ? '' : ' (' + reason + ')') : 'Running: ' + name;
+    pause_button.hidden = !!reason;
+    resume_button.hidden = !reason;
+}
+pause_button.onclick = async function () { show_run_state(await post('/pause', {})); };
+resume_button.onclick = async function () { end_hold(); show_run_state(await post('/resume', {})); };
+run_stop_button.onclick = async function () { end_hold(); show_run_state(await post('/stop', {})); };
+on_robot_hidden(function () { run_bar.hidden = true; });
+
 //---ROBOT STATE (from /sensor_data)-------------------------------------------------
-// Polled every second: keeps the face tracking button in step, shows the motor board alert, and notices when the
+// Polled every second: keeps the cards in step with what is running, shows the motor board alert, and notices when the
 // robot has shut itself down. The Dashboard's Sensors card gets the same reply through sensor_hooks.
 var sensor_hooks = [];
 add_poller(poll_sensor_data, 1000);
@@ -532,7 +529,7 @@ async function poll_sensor_data()
         var response = await fetch('/sensor_data');
         var reply = await response.json();
         if (reply.loaded) {
-            show_face_tracking(reply.routine == 'face_tracking');
+            show_run_state(reply);
             // the board's readings have stopped (its ROS node is down)
             board_offline_alert.style.setProperty('display', reply.board_online === false ? 'flex' : 'none', 'important');
             sensor_hooks.forEach(function (fn) { fn(reply); });

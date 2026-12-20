@@ -11,3 +11,12 @@
     <div><strong>Motor board offline.</strong> The wheels, claw and camera servos won't respond. It should restart
         by itself in a few seconds; if not, reboot the robot.</div>
 </div>
+
+{# Shown at the bottom of the window while a task or routine is running, on pages without the Robot Tester card. It floats over the page, so nothing moves under
+   a button that is being held down. Driving by hand pauses the run; only Resume carries on. #}
+<div id="run_bar" class="run-bar" role="status" hidden>
+    <span id="run_bar_text"></span>
+    <button id="pause_button" type="button" class="btn btn-warning"><i class="fa-solid fa-pause" aria-hidden="true"></i> Pause</button>
+    <button id="resume_button" type="button" class="btn btn-success" hidden><i class="fa-solid fa-play" aria-hidden="true"></i> Resume</button>
+    <button id="run_stop_button" type="button" class="btn btn-danger"><i class="fa-solid fa-stop" aria-hidden="true"></i> Stop</button>
+</div>

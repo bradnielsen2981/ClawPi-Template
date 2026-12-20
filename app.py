@@ -5,6 +5,7 @@
 #
 #   routes/student.py             YOUR FLASK CODE - add your own routes here
 #   routes/dashboard.py           the Dashboard page: movement and claw buttons, Stop, sensors, SLAM map
+#   routes/tester.py              the Robot Tester card: play the routines in robot_routines/
 #   routes/camera.py              the video stream, detection buttons and data, camera picture settings
 #   routes/voice.py               the voice agent: listening, typed commands, language model, voice and volume
 #   routes/config.py              the Configure Robot page and its saved settings
@@ -28,7 +29,7 @@ setup_logging(enabled=LOGGING, level=LOG_LEVEL)
 
 from interfaces.hashinginterface import *
 from routes.shared import DATABASE, CONFIG, get_robot, load_robot as start_robot, shutdown_robot as stop_robot
-from routes import student, dashboard, camera, voice, config, colour_calibration, lcd
+from routes import student, dashboard, tester, camera, voice, config, colour_calibration, lcd
 
 #---CONFIGURE APP---------------------------------------------------
 app = Flask(__name__)
@@ -142,7 +143,7 @@ def exit_app():
 
 #---THE ROUTE FILES---------------------------------------------------
 # Add each file's routes to the app. A new route file needs a line here too.
-for routes in (student, dashboard, camera, voice, config, colour_calibration, lcd):
+for routes in (student, dashboard, tester, camera, voice, config, colour_calibration, lcd):
     app.register_blueprint(routes.bp)
 
 #---------------------------------------------------------------------------

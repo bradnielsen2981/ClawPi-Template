@@ -27,7 +27,7 @@ def look_down():
         pass #robot.SOUND.say("Looking Down")
     return jsonify({'message':'look down'})
 
-# Start the automated search task (robot.py). start_task runs it on its own thread, so this request returns
+# Start the automated search (robot_behaviours/automated_search.py). start_task runs it on its own thread, so this request returns
 # straight away and the dashboard's Stop button still works while it runs.
 @bp.route('/start_automated_search', methods=['GET','POST'])
 def start_automated_search():

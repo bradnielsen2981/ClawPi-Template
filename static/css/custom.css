@@ -267,3 +267,22 @@ input#colour_input { width: 300px; }
 #robot_buttons { display: none; }
 #shutdown_robot_button { display: none; }
 #loader { display: none; }
+
+/* Pause, Resume and Stop while a task or routine runs (templates/parts/robot_alerts.html) */
+.run-bar {
+    position: fixed;
+    left: 50%;
+    bottom: 1rem;
+    transform: translateX(-50%);
+    z-index: 1030;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    max-width: calc(100vw - 2rem);
+    padding: 0.6rem 0.9rem;
+    background: var(--app-card-bg);
+    border: 1px solid var(--app-card-border);
+    border-radius: var(--app-radius);
+    box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.5);
+}
+.run-bar[hidden], .run-bar [hidden] { display: none !important; }

@@ -376,14 +376,22 @@ class ClawPi:
 
     def move(self, duration, linear_x=0.0, linear_y=0.0, angular_z=0.0):
         """Drive with the given velocities for duration seconds, then stop (sooner if cancel_motion() is called)."""
-        end = time.monotonic() + duration
+        end = self.run_clock() + duration
         stops = self.stop_count
         try:
-            while time.monotonic() < end and self.stop_count == stops:
+            while self.run_clock() < end and not self._motion_cancelled(stops):
                 self.set_velocity(linear_x, linear_y, angular_z)
-                time.sleep(min(1.0 / CMD_RATE_HZ, max(0.0, end - time.monotonic())))
+                time.sleep(min(1.0 / CMD_RATE_HZ, max(0.0, end - self.run_clock())))
         finally:
             self.stop()
+
+    def run_clock(self):
+        """Seconds on a clock used to time moves. RobotInterface's version stands still while the robot is paused."""
+        return time.monotonic()
+
+    def _motion_cancelled(self, stops):
+        """True if cancel_motion() has been called since stop_count was stops, so a move should end early."""
+        return self.stop_count != stops
 
     def stop(self):
         """Stop all wheel motion."""
@@ -453,10 +461,10 @@ class ClawPi:
         if timeout is None:  # a slow turn speed needs longer
             timeout = max(10.0, 3.0 + 1.5 * abs(target) / _clamp(speed, 0.3, MAX_ANGULAR_SPEED))
         turned, last = 0.0, start
-        end = time.monotonic() + timeout
+        end = self.run_clock() + timeout
         stops = self.stop_count
         try:
-            while abs(turned) < abs(target) and time.monotonic() < end and self.stop_count == stops:
+            while abs(turned) < abs(target) and self.run_clock() < end and not self._motion_cancelled(stops):
                 remaining = abs(target) - abs(turned)
                 # slow down over the last ~20 degrees to limit overshoot
                 w = max(0.3, min(speed, remaining * 2.0))

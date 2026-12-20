@@ -8,11 +8,11 @@ code only to look up tuning values (speeds, PID gains, servo limits).
 | Layer | Question it answers | Example |
 |---|---|---|
 | **Routine** (`robot_routines/`) | How do I do one action? | `move_direction_until_detection` |
-| **Task** (`robot.py`) | What steps achieve the goal? | Search, approach, grab, return |
-| **Behaviour** (`robot_behaviours/`) | When should I act, and how important is it? | Avoid obstacles; run the search task |
+| **Goal behaviour** (`robot_behaviours/`) | What steps achieve the goal? | `automated_search`: search, approach, grab, return |
+| **Background behaviour** (`robot_behaviours/`) | When should I take over? | Avoid obstacles, stay inside the lines |
 
 - **Routine:** one action in the foreground, with a time limit. Only one runs at a time, and Stop ends it. It can be
-  called by a task, a behaviour, the voice agent or the dashboard.
+  called by a behaviour, the voice agent or the dashboard.
 - **Behaviour:** checked many times a second by the behaviour manager (0.2). When several want the wheels, the most
   important one gets them. A behaviour that needs pose, hand or expression detection keeps that heavy model running
   all the time, so cheap sensors (lidar, line sensors) are best.
@@ -23,8 +23,15 @@ code only to look up tuning values (speeds, PID gains, servo limits).
 
 Build and test it on the robot in three stages, committing after each one, so the app always works:
 - **Stage A, safe control of one run:** 0.1, 0.3 and 0.6, plus the hardware checks in 0.7.
+  *Written, and passing `python3 -m unittest discover tests` with a pretend robot. Still to do: the test on the real
+  robot, and 0.7.* A small bar with Pause, Resume and Stop shows on the page while something runs, on pages without
+  the Robot Tester card (0.5).
 - **Stage B, the card in Routines mode:** 0.4, and 0.5 without the Behaviours mode.
+  *Written, and passing the tests. Still to do: the test on the real robot.* The folder reading is in
+  `interfaces/codefinder.py`.
 - **Stage C, behaviours:** 0.2, then the card's Behaviours mode.
+  *Written, and passing the tests. Still to do: the test on the real robot.* The manager is in
+  `interfaces/behaviourmanager.py`.
 
 ### 0.1 Fix: Stop must end the whole task
 Now, if a task calls two routines in a row, Stop ends the first but the second can still start and drive.
@@ -41,7 +48,7 @@ Now, if a task calls two routines in a row, Stop ends the first but the second c
 Replaces one thread per behaviour with one manager that decides who is in control:
 - **Manager thread:** each frame, asks every behaviour that is on a quick `wants_control()`, most important first.
   It logs a warning when a check is slow, because a slow check holds up all the others.
-- **Action:** the winner's `act()` runs on its own thread, so it may take seconds and can call routines and tasks.
+- **Action:** the winner's `act()` runs on its own thread, so it may take seconds and can call routines.
   Only one has the wheels. When a more important behaviour wants control, the wheels stop, the current `act()` is
   cancelled as in 0.1, and it gets another turn later. The new one starts after at most 0.6 s (a routine can be
   waiting 0.5 s for a camera frame), even if the old code hasn't finished, so a student's loop that never checks can't
@@ -49,7 +56,12 @@ Replaces one thread per behaviour with one manager that decides who is in contro
 
 Rules:
 - **Order of importance:** manual driving, then safety behaviours, then voice commands, then goal behaviours. The
-  order of the behaviours themselves is chosen on the dashboard (0.5); each has a sensible default `priority`.
+  order of the behaviours themselves is chosen on the dashboard (0.5); each has a sensible default `priority`
+  (1 = most important).
+- **Once in control, a behaviour keeps the wheels until its `act()` ends** or a more important one wants them. So
+  `wants_control()` only has to notice the problem, and `act()` has to finish dealing with it.
+- **Spoken commands** join in just above the first goal behaviour. A spoken move that is interrupted is dropped. A goal
+  started by voice carries on afterwards.
 - **`act()` starts again from the top** after being interrupted, so a behaviour keeps its progress on `self`
   (e.g. `self.holding_block`). Its time limit counts from Play, not from the latest restart, or it might never end.
 - **Behaviours that don't use the wheels** (`uses_wheels = False`, e.g. `fall_alert`) run alongside the one in
@@ -57,8 +69,9 @@ Rules:
   seconds and would hold up the safety checks.
 - Behaviours only act between Play and Stop.
 
-Convert `stay_within_quadrant` to the new methods, and add a low-priority `search_and_retrieve` behaviour that runs
-the `automated_search` task. That task is empty (students fill it in), so test with a small example behaviour,
+Convert `stay_within_quadrant` to the new methods. `automated_search` already has its steps in `act()`, so it only
+needs a low priority and a `wants_control()` that is always True until it finishes. It is empty (students fill it in),
+so test with a small example behaviour,
 `explore`, which drives forward until something is detected and then turns.
 
 **Done when:** with `explore` on as well, a boundary line interrupts it, the robot backs off and turns, and
@@ -107,7 +120,7 @@ In the left column under the camera, so the picture can be watched while testing
 |                                                       |
 |  BEHAVIOURS MODE                 most important first |
 |  1 [x] stay_within_quadrant      [up] [down] settings |
-|  2 [x] search_and_retrieve       [up] [down] settings |
+|  2 [x] automated_search          [up] [down] settings |
 |  - [ ] avoid_obstacles                                |
 |                                                       |
 |  [ Play ]  [ Pause ]  [ Resume ]             [Reload] |
@@ -119,7 +132,8 @@ In the left column under the camera, so the picture can be watched while testing
   in Routines mode, so a routine is tested by itself, without boundary or obstacle protection.
 - **Routines mode:** choose one; its settings appear with their defaults filled in.
 - **Behaviours mode:** tick the ones to use and put them in order with the up and down buttons (easier than dragging on
-  a tablet). Show a warning when a goal behaviour is placed above a safety one. The choices and order are remembered.
+  a tablet). Show a warning when a goal behaviour is placed above a safety one. The choices and order are remembered
+  in that browser.
 - **Buttons:**
 
   | State | Play | Pause | Resume |
@@ -131,10 +145,10 @@ In the left column under the camera, so the picture can be watched while testing
   The red Stop button on the Movement card ends the run and returns to Stopped. Closing the browser doesn't stop it.
 - **Status line:** what is in control and why, or why it is paused ("Paused: manual driving").
 - **Files with errors** are listed on the card with the line number.
-- **Routes:** `GET /tester/list`, and POST `/tester/play`, `/tester/pause`, `/tester/resume`, `/tester/reload`. Only
+- **Routes:** `GET /tester/list`, and POST `/tester/play`, `/tester/reload`, `/pause`, `/resume` and `/stop`. Only
   names found in the folders are accepted, and settings are checked against the function's arguments. The card's state
   is added to the `/sensor_data` poll, so every open browser shows the same thing.
-- Replaces `/start_face_tracking` and `/start_automated_search`.
+- Replaces `/start_face_tracking`. `/start_automated_search` stays in `routes/student.py` as an example route.
 
 **Done when:** every routine and behaviour in the two folders can be played, paused and resumed from the card, and
 changing the order of two behaviours changes which one wins.
@@ -152,7 +166,7 @@ Every routine repeats the same setup, loop check and cleanup (see `face_tracking
 **Done when:** the three existing routines use these helpers and behave the same.
 
 ### 0.7 Check the hardware directions once
-Write down the results at the top of `routine_tools.py`:
+Run `tests/check_directions.py` (the robot moves) and write down the results at the top of `routine_tools.py`:
 - **Lidar:** does angle 0 point straight ahead on the ClawPi, and is 90 its left? Put a box in front of the
   robot, then to its left, and read `get_distance_ahead()` and `get_distance_left()`.
 - **Sideways and turning:** which direction do `move_sideways('left')` and a positive `angular_z` actually go?
@@ -167,7 +181,7 @@ Write down the results at the top of `routine_tools.py`:
 - **File:** `robot_behaviours/avoid_obstacles.py`
 - **Settings:** `distance=0.25` (m), `width=60` (degrees of the front arc), `action='steer'` or `'stop'`
 - **Logic:** `wants_control()` is True when `LIDAR.is_clear(distance, 0, width)` is False and the robot is moving
-  forward (the commanded velocity has linear x > 0). It stays True until the way is clear. `act()` does one of:
+  forward (the commanded velocity has linear x > 0). It stays True until the `act()` lasts until the way is clear, and does one of:
   - `stop`: stop and wait. The behaviour it interrupted starts again once the way is clear. At a wall that is never,
     so `steer` is the better choice with a goal behaviour.
   - `steer`: also turn toward `get_clearest_direction()` until the front arc is clear.
@@ -332,7 +346,7 @@ Write down the results at the top of `routine_tools.py`:
 - **Detectors:** `detect_face`, then lidar for the distance
 - **Logic:** rotate until a face is centred, drive until the lidar reads 0.4 m ahead, then `put_down()`, or hold
   the claw out and open it when `detect_hand` sees an open palm near it.
-- **A task in `robot.py`** chains them: `pick_up_colour` → `place_near_person`, which also makes it a voice
+- **A goal behaviour** (`automated_search`, or a new one) chains them: `pick_up_colour` → `place_near_person`, which also makes it a voice
   command.
 
 ---
@@ -358,4 +372,4 @@ Write down the results at the top of `routine_tools.py`:
 | Phase 1 | `avoid_obstacles`, `follow_line_sensors`, `wander`, `follow_nearest`, `guard` | 1-2 sessions |
 | Phase 2 | `follow_colour`, `follow_line_camera`, `pose_control`, `fall_alert` | 1-2 sessions |
 | Phase 3 | `hand_control`, `mirror_expression`, `stop_on_palm` | 1 session, plus tuning with a person |
-| Phase 4 | `pick_up_colour`, `place_near_person` and the task | 1-2 sessions, mostly calibrating the grab |
+| Phase 4 | `pick_up_colour`, `place_near_person` and the goal behaviour | 1-2 sessions, mostly calibrating the grab |

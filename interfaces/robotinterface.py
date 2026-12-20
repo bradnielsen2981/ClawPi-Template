@@ -5,14 +5,16 @@
 # RobotInterface IS a ClawPi (it inherits the ROS movement, servo, LED and sensor functions) and HAS the other
 # interfaces (CAMERA, LIDAR, LINE_FOLLOWER, SOUND, MAPPING). It also keeps track of what the robot is doing:
 #
-#   self.task      the job the robot is doing, e.g. 'automated_search' (tasks are in robot.py), or None
+#   self.task      the behaviour in control, e.g. 'automated_search' (they are in robot_behaviours/), or None
 #   self.routine   the routine running right now, e.g. 'face_tracking' (routines are in robot_routines/),
 #                  "Ready" when none is, or a behaviour's name while that behaviour has interrupted it
+#
+# Each task or routine started with start_task / start_routine is a Run (see below) on its own thread. Stop cancels
+# the Run, so nothing it does afterwards can move the wheels. pause() and resume() hold it and let it carry on.
 #
 # Several threads use these (Flask, the voice agent, behaviours, tasks), so READ them freely but only CHANGE them
 # with the methods below (set_task, set_routine, stop_task, stop_routine...), which use self.state_lock.
 import time, sys, os, math, logging, threading
-from contextlib import contextmanager
 
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) # the project folder, for robot_behaviours/
@@ -26,7 +28,10 @@ from lidarinterface import LidarInterface
 from linefollowerinterface import LineFollowerInterface
 from mappinginterface import MappingInterface
 from loggerinterface import get_logger
-from robot_behaviours import BEHAVIOURS
+from codefinder import describe_crash
+from robot_behaviours import BEHAVIOURS, GOAL_BEHAVIOURS
+from runs import Run, RunCancelled
+from behaviourmanager import BehaviourManager, Entry, Guest
 
 # RGB values used to show a detection colour on the robot's LEDs
 LED_COLOURS = {
@@ -110,29 +115,18 @@ class SilentSound():
 class RobotInterface(ClawPi):
     DRIVE_SPEED = DRIVE_SPEED
     TURN_SPEED = TURN_SPEED
-    # The names of the tasks and routines that start_task / start_routine (and the voice agent) can start come from
-    # TASKS in robot.py and ROUTINES in robot_routines/__init__.py.
+    # What start_task / start_routine (and the voice agent) can start: the goal behaviours in robot_behaviours/, any
+    # methods of Robot listed in TASKS, and the files in robot_routines/.
+    BEHAVIOURS = BEHAVIOURS
+    GOAL_BEHAVIOURS = GOAL_BEHAVIOURS
+    TASKS = []
 
     def __init__(self):
         """
         Initializes the Robot Interface, sets up sound and camera modules,
         and waits for hardware to warm up.
         """
-        # What the robot is doing (see the top of this file). Change them only with the methods below.
-        self.task = None
-        self.routine = "Ready"
-        self.state_lock = threading.Lock() # protects self.task, self.routine and the shutdown flags
-        self.is_shutdown = False           # True once shutdown() has started: nothing new can start after that
-        self.shutdown_reason = None        # why emergency_shutdown() shut the robot down
-        self._worker = None                # the thread running a task or routine started with start_task/start_routine
-
-        self.behaviours = {}   # behaviours running in the background, by name (see add_behaviour)
-        self._movement_owner = None # the thread that has taken over the wheels (see take_movement_control)
-        self._movement_lock = threading.Lock()
-        self._hold = (None, 0)  # (held dashboard action, time it must stop by)
-        self.override_count = 0 # goes up when a person takes over (see override_voice); the voice agent drops older work
-        self._hold_lock = threading.Lock()
-        self._hold_quit = threading.Event()
+        self._setup_state()
         self.camera_pan, self.camera_tilt = 0, 0
         self.logger = get_logger('Robot') # logs/robot.log
         # Saved settings (interfaces/configinterface.py). Robot sets self.CONFIG before calling this; without one
@@ -184,6 +178,30 @@ class RobotInterface(ClawPi):
             self.apply_config(self.CONFIG.get_prefix(''))
             self.CONFIG.on_change(self.apply_config)
         return
+
+    def _setup_state(self):
+        """What the robot is doing (see the top of this file). Change these only with the methods below."""
+        self.task = None
+        self.routine = "Ready"
+        self.state_lock = threading.Lock() # protects the task, routine, run, pause and shutdown state
+        self.is_shutdown = False           # True once shutdown() has started: nothing new can start after that
+        self.shutdown_reason = None        # why emergency_shutdown() shut the robot down
+
+        self._run = None                   # the newest Run
+        self._worker = None                # its thread
+        self._start_lock = threading.Lock() # one start at a time
+        self._stop_presses = 0             # so a Stop pressed while something is starting isn't missed
+        self.pause_reason = None           # why the run is paused ('button' or 'manual driving'), None if it isn't
+        self._pause_began = 0
+        self._held_seconds = 0             # total time paused, left out of run_clock()
+        # Checking that a thread may drive and sending its command happen inside this lock, so no command can slip out
+        # just after Stop, Pause or a behaviour taking over
+        self._wheel_lock = threading.RLock()
+
+        self._hold = (None, 0)  # (held dashboard action, time it must stop by)
+        self.override_count = 0 # goes up when a person takes over (see override_voice); the voice agent drops older work
+        self._hold_lock = threading.Lock()
+        self._hold_quit = threading.Event()
 
     #---SAVED SETTINGS (the config table)--------------------------------------------------
     def apply_config(self, changes):
@@ -290,103 +308,320 @@ class RobotInterface(ClawPi):
         with self.state_lock:
             if self.is_shutdown:
                 raise RuntimeError("the robot has been shut down")
+            self._check_cancelled()
             self.task = name
         self.logger.info(f"Task started: {name}")
 
     def set_routine(self, name):
-        """Marks a routine as running. Call it at the top of a routine, e.g. self.set_routine('face_tracking')."""
+        """
+        Marks a routine as running. Call it at the top of a routine, e.g. self.set_routine('face_tracking').
+        If the task calling the routine has been stopped, this raises RunCancelled, which ends the task too.
+        """
         with self.state_lock:
             if self.is_shutdown:
                 raise RuntimeError("the robot has been shut down")
+            self._check_cancelled()
+            self._check_uses_wheels()
             self.routine = name
 
     def stop_task(self):
         """
-        Stops everything the robot is doing: the task, the routine, any behaviour's manoeuvre and any held
-        dashboard button. The dashboard's Stop button and the voice command "stop" call this.
-        Behaviours stay on, but they only act while the robot is doing something (see is_active).
+        Stops everything the robot is doing: the behaviours, the routine and any held dashboard button. The
+        dashboard's Stop button and the voice command "stop" call this. A behaviour with uses_wheels = False can call
+        it too, e.g. to stop the robot when someone holds up a hand. A task also calls it itself when it finishes.
         """
+        mine = self._my_run()
+        if mine is not None and mine.cancelled:
+            return # an old task cleaning up: whatever is running now isn't its to stop
         with self.state_lock:
             stopped = self.task
+            if mine is None or not mine.uses_wheels: # somebody else stopping it, not the task finishing
+                self._stop_presses += 1
+                self._cancel_run()
             self.task = None
+            if not self.is_shutdown:
+                self.routine = "Ready"
         if stopped:
             self.logger.info(f"Task stopped: {stopped}")
         self.stop_routine()
         with self._hold_lock:
             self._hold = (None, 0) # ends any held dashboard button
         if not self.is_shutdown:
-            self.cancel_motion() # cuts short a behaviour's reverse-and-turn
+            self.cancel_motion()
 
     def stop_routine(self):
         """
         Ends the current routine (its loop sees self.routine change) and stops the wheels. A routine calls this in
-        its 'finally' block when it finishes. It doesn't end a held dashboard button or cut short a behaviour's
-        manoeuvre - stop_task() does those.
+        its 'finally' block when it finishes. It doesn't end a held dashboard button - stop_task() does that.
         """
         if self.is_shutdown:
             return # shutdown() has already stopped everything
         with self.state_lock:
+            mine = self._my_run()
+            if mine is not None and (mine.cancelled or not mine.uses_wheels):
+                return # an old routine cleaning up: Stop has already done this, and something new may be running
             self.routine = "Ready"
         self.stop()
 
-    def interrupt_routine(self, by):
-        """
-        Used by a behaviour that takes over: sets self.routine to the behaviour's name, so the running routine
-        knows it has been interrupted.
-
-        Returns:
-            str: What self.routine was before.
-        """
-        with self.state_lock:
-            if self.is_shutdown:
-                raise RuntimeError("the robot has been shut down")
-            previous = self.routine
-            self.routine = by
-            return previous
-
-    def resume_routine(self, name, by):
-        """
-        Sets self.routine back to name, but ONLY if it is still 'by' (the behaviour that interrupted it).
-        Checking and changing inside one lock means a Stop pressed at the same moment can't be lost.
-
-        Returns:
-            bool: True if the routine was resumed, False if something else changed it first (e.g. Stop).
-        """
-        with self.state_lock:
-            if self.routine != by:
-                return False
-            self.routine = name
-            return True
-
     @property
     def is_busy(self):
-        """True while a task or routine is running."""
-        return self.task is not None or self.routine not in ("Ready", "Shutdown")
+        """True while a task or routine is running (or paused)."""
+        return self._running() is not None or self.task is not None or self.routine not in ("Ready", "Shutdown")
+
+    #---RUNS: CANCEL, PAUSE AND RESUME-------------------------------------------------
+    @staticmethod
+    def _my_run():
+        """The Run this thread belongs to, or None (e.g. a Flask request, the voice agent or a behaviour)."""
+        return getattr(threading.current_thread(), 'robot_run', None)
+
+    def _running(self):
+        """The Run going on now (it may be paused), or None."""
+        run = self._run
+        return run if run is not None and not run.cancelled and not run.finished else None
+
+    def _check_cancelled(self):
+        """Raises RunCancelled if this thread's task or routine has been stopped."""
+        run = self._my_run()
+        if run is not None and run.cancelled:
+            raise RunCancelled(f"{run.name} was stopped")
+
+    def _check_uses_wheels(self):
+        """Raises an error in a behaviour that said it doesn't use the wheels."""
+        run = self._my_run()
+        if run is not None and not run.uses_wheels:
+            raise RuntimeError(f"{run.name} has uses_wheels = False, so it can't drive or call routines")
+
+    def _cancel_run(self):
+        """Cancels the current Run and ends any pause. Only call it with state_lock held."""
+        if self._run is not None:
+            self._run.cancelled = True
+        self._end_pause()
+
+    def _end_pause(self):
+        """Only call it with state_lock held."""
+        if self.pause_reason is not None:
+            self._held_seconds += time.monotonic() - self._pause_began
+            self.pause_reason = None
 
     @property
-    def is_active(self):
-        """True while the robot is doing something: a task, a routine or a held dashboard drive button.
-        Behaviours only act while it is active, so they never move a robot that has been stopped."""
-        return self.is_busy or self._hold[0] in HOLD_DRIVES
+    def is_latest_run(self):
+        """False in an old task or routine once something newer has been started: it must leave the camera's
+        detectors alone while it cleans up."""
+        run = self._my_run()
+        return run is None or not run.replaced
+
+    @property
+    def paused(self):
+        """True while the running task or routine is paused."""
+        return self.pause_reason is not None
+
+    def pause(self, reason='button'):
+        """
+        Pauses the task or routine started with start_task / start_routine: the wheels stop, and it waits at its next
+        loop check or wheel command until resume(). Time spent paused doesn't count toward time limits.
+
+        Returns:
+            bool: True if it is now paused, False if there was nothing to pause.
+        """
+        with self.state_lock:
+            if self.is_shutdown or self._running() is None:
+                return False
+            if self.pause_reason is not None:
+                return True
+            self._pause_began = time.monotonic()
+            self.pause_reason = reason
+            name = self._run.name
+        self.logger.info(f"Paused {name} ({reason})")
+        self.cancel_motion() # stops the wheels. A move() in the routine or behaviour waits, then finishes.
+        return True
+
+    def resume(self):
+        """
+        Carries on after pause().
+
+        Returns:
+            bool: False if nothing was paused, or someone is still holding a dashboard button.
+        """
+        with self.state_lock:
+            if self.pause_reason is None or self._hold[0] is not None:
+                return False
+            self._end_pause()
+            name = self._run.name
+        self.logger.info(f"Resumed {name}")
+        return True
+
+    def run_state(self):
+        """
+        For the dashboard: what is running and whether it is paused.
+
+        Returns:
+            dict: {'running': the task's or routine's name or None, 'pause_reason': e.g. 'manual driving' or None,
+                   'last': {'name', 'result'} of the one that ended most recently, or None,
+                   'behaviours': the names of the behaviours being played, most important first,
+                   'in_control': the one that has the wheels or None, 'reason': why it does, e.g. 'line seen'}
+        """
+        with self.state_lock:
+            run, last = self._running(), self._run
+            ended = last is not None and run is None
+            state = {'running': run and run.name, 'pause_reason': self.pause_reason,
+                     'last': {'name': last.name, 'result': last.result or 'was stopped'} if ended else None}
+        manager = run.manager if run else None
+        in_control = manager.in_control if manager else None
+        return {**state, 'behaviours': manager.names if manager else [],
+                'in_control': in_control.behaviour.name if in_control else None,
+                'reason': manager.reason if in_control else ''}
+
+    def wait_while_paused(self):
+        """
+        Waits here while the robot is paused. Routines and tasks do this at the top of their loop (see
+        routine_running and task_running), and every wheel command does it too. Raises RunCancelled if Stop has been
+        pressed. Does nothing on a thread that isn't a task or routine, such as a person driving.
+        """
+        run = self._my_run()
+        if run is None:
+            return
+        while True:
+            self._check_cancelled()
+            if not self.paused:
+                return
+            time.sleep(0.05)
+
+    def run_clock(self):
+        """
+        A clock in seconds that stands still while the robot is paused. Use it for time limits instead of time.time():
+
+            endtime = self.run_clock() + timelimit
+
+        Only routines and behaviours are paused, so for anything else (e.g. a spoken move while the robot is paused) it is
+        an ordinary clock. Never compare times from the two.
+        """
+        if self._my_run() is None:
+            return time.monotonic()
+        with self.state_lock:
+            now = self._pause_began if self.pause_reason is not None else time.monotonic()
+            return now - self._held_seconds
+
+    def task_running(self, name, endtime):
+        """
+        The loop check for a task. Waits while paused, and is False once the task is stopped or out of time:
+
+            endtime = self.run_clock() + timelimit
+            while self.task_running('automated_search', endtime):
+        """
+        self.wait_while_paused()
+        return self.task == name and self.run_clock() < endtime
 
     #---STARTING TASKS AND ROUTINES ON THEIR OWN THREAD---------------------------------
     # A task or routine is a loop that runs until it is finished. Run straight from a Flask request or the voice
     # agent, it would block them (the dashboard would freeze and "stop" couldn't be heard), so these run it on a
-    # new thread instead. Only one runs at a time: starting a new one stops the old one first.
+    # new thread instead. Only one runs at a time: starting a new one stops the old one first. The exception is while
+    # behaviours are being played: then it joins them as a guest (see behaviourmanager.py), and they carry on after it.
+    @property
+    def _manager(self):
+        """The BehaviourManager while behaviours are being played, or None."""
+        run = self._running()
+        return run.manager if run is not None else None
+
+    @property
+    def behaviours(self):
+        """The names of the behaviours being played, most important first."""
+        manager = self._manager
+        return manager.names if manager is not None else []
+
+    def play_behaviours(self, chosen, when_done=None):
+        """
+        Plays some behaviours together until their goals are reached or Stop is pressed, and returns straight away.
+
+            ROBOT.play_behaviours([('stay_within_quadrant', {'degrees': 90}), 'explore'])
+
+        Args:
+            chosen (list): Most important first. Each is a name, or (name, {setting: value}).
+            when_done (function, optional): Called with no arguments when they end.
+
+        Returns:
+            Thread: The thread the manager runs on, or None if Stop was pressed before it could start.
+        """
+        chosen = [(item, {}) if isinstance(item, str) else item for item in chosen]
+        names = [name for name, _ in chosen]
+        if not names:
+            raise ValueError("Choose at least one behaviour")
+        for name in names:
+            if name not in self.BEHAVIOURS:
+                raise ValueError(f"No behaviour called {name!r}. There are: {', '.join(self.BEHAVIOURS)}")
+            if names.count(name) > 1:
+                raise ValueError(f"{name} is there twice")
+        manager = BehaviourManager(self, [self.BEHAVIOURS[name](self, **settings) for name, settings in chosen])
+        return self._start_worker(names[0] if len(names) == 1 else 'behaviours', when_done, {}, manager)
+
+    def _add_guest(self, entry):
+        """Adds an Entry to the behaviours being played. False if there aren't any."""
+        manager = self._manager
+        if manager is None:
+            return False
+        if self._my_run() is not None:
+            raise RuntimeError(f"call it directly inside a behaviour: self.robot.{entry.behaviour.name}()")
+        return manager.add_guest(entry)
+
+    def do_spoken(self, name, function):
+        """
+        Does a spoken action that moves the robot, e.g. "turn left", and waits for it to finish. While behaviours are
+        being played it interrupts the robot's goal, but not a safety behaviour.
+
+        Args:
+            name (str): What it is, shown on the dashboard.
+            function (function): Does the action.
+
+        Returns:
+            bool: False if it was interrupted, or stopped before it finished.
+        """
+        entry = Entry(Guest(self, name, function), once=True, spoken=True)
+        if self.paused or not self._add_guest(entry): # while paused, a person is in charge
+            function()
+            return True
+        entry.join()
+        if entry.error is not None:
+            raise entry.error
+        return entry.completed
+
+    def cancel_act(self, run):
+        """Used by the BehaviourManager: cancels a behaviour's act() and stops the wheels if they were its."""
+        with self.state_lock:
+            run.cancelled = True
+            if run.uses_wheels and not self.is_shutdown and not run.parent.cancelled:
+                self.task, self.routine = None, "Ready"
+        if run.uses_wheels and not run.parent.cancelled:
+            self.cancel_motion()
+
+    def finish_act(self, run):
+        """Used by the BehaviourManager on the act()'s own thread when it ends."""
+        with self.state_lock:
+            if run.uses_wheels and not run.cancelled:
+                self.task = None
+        self.stop_routine() # does nothing if it was cancelled
+
     def start_task(self, name, when_done=None, **settings):
         """
-        Starts a task (one of TASKS) on its own thread and returns straight away, e.g.
+        Starts a goal behaviour (or a method listed in TASKS) on its own thread and returns straight away, e.g.
         ROBOT.start_task('automated_search', timelimit=60).
 
         Args:
             name (str): The task's name.
             when_done (function, optional): Called with no arguments when the task ends.
             **settings: Passed to the task.
+
+        Returns:
+            Thread: The thread it runs on, or None if Stop was pressed before it could start.
         """
-        tasks = getattr(self, 'TASKS', [])
-        if name not in tasks:
-            raise ValueError(f"No task called {name!r}. There are: {', '.join(tasks) or 'none'}")
-        return self._start_worker(name, when_done, settings)
+        if name in self.GOAL_BEHAVIOURS:
+            if self._manager is not None:
+                entry = Entry(self.GOAL_BEHAVIOURS[name](self, **settings), when_done=when_done)
+                if self._add_guest(entry):
+                    return entry
+            return self.play_behaviours([(name, settings)], when_done)
+        if name not in self.TASKS:
+            names = [*self.GOAL_BEHAVIOURS, *self.TASKS]
+            raise ValueError(f"No task called {name!r}. There are: {', '.join(names) or 'none'}")
+        return self._start_function(name, when_done, settings)
 
     def start_routine(self, name, when_done=None, **settings):
         """
@@ -396,107 +631,115 @@ class RobotInterface(ClawPi):
         routines = getattr(self, 'ROUTINES', [])
         if name not in routines:
             raise ValueError(f"No routine called {name!r}. There are: {', '.join(routines) or 'none'}")
+        return self._start_function(name, when_done, settings)
+
+    def _start_function(self, name, when_done, settings):
+        if self._manager is not None:
+            guest = Guest(self, name, lambda: getattr(self, name)(**settings))
+            entry = Entry(guest, once=True, when_done=when_done)
+            if self._add_guest(entry):
+                return entry
         return self._start_worker(name, when_done, settings)
 
-    def _start_worker(self, name, when_done, settings):
+    def _start_worker(self, name, when_done, settings, manager=None):
         if self.is_shutdown:
             raise RuntimeError("the robot has been shut down")
-        function = getattr(self, name)
-        self.stop_task() # a new command replaces the current one
-        old = self._worker
-        if old is not None and old.is_alive() and old is not threading.current_thread():
-            old.join(timeout=3) # let the old one finish its clean-up first
-        def run():
+        function = manager.run if manager is not None else getattr(self, name)
+        run = Run(name, manager=manager)
+        def work():
+            result = 'ended'
             try:
                 function(**settings)
+                result = 'was stopped' if run.cancelled else 'finished'
+            except RunCancelled:
+                result = 'was stopped'
             except Exception as e:
-                self.logger.error(f"{name} ended with an error: {e}") # it has already called emergency_shutdown
+                result = f"stopped because of an error: {describe_crash(e)}"
+                self.logger.error(f"{name} {result}", exc_info=True)
             finally:
+                with self.state_lock:
+                    if not run.cancelled:
+                        self.task = None
+                self.stop_routine() # in case its own clean-up didn't
+                self.logger.info(f"{name} {result}")
+                with self.state_lock:
+                    run.result = result
+                    run.finished = True
+                    if self._run is run:
+                        self._end_pause()
                 if when_done:
                     when_done()
-        self._worker = threading.Thread(target=run, name=name, daemon=True)
-        self._worker.start()
-        return self._worker
+        with self._start_lock:
+            self._check_cancelled() # a task that has been stopped can't start anything
+            self.stop_task() # a new command replaces the current one
+            with self.state_lock:
+                self._cancel_run() # also when a task starts its own replacement
+                stop_presses = self._stop_presses
+            old = self._worker
+            if old is not None and old.is_alive() and old is not threading.current_thread():
+                old.join(timeout=3) # let the old one finish its clean-up first
+            worker = threading.Thread(target=work, name=name, daemon=True)
+            worker.robot_run = run # how the methods above know which Run a thread belongs to
+            with self.state_lock:
+                if self.is_shutdown or self._stop_presses != stop_presses:
+                    self.logger.info(f"{name} wasn't started: Stop was pressed")
+                    return None
+                if self._run is not None:
+                    self._run.replaced = True
+                self._run, self._worker = run, worker
+            worker.start()
+            return worker
 
     #---MOVEMENT CONTROL----------------------------------------------------------------
     def set_velocity(self, linear_x=0.0, linear_y=0.0, angular_z=0.0):
         """
-        Sends a velocity command (see ClawPi.set_velocity), unless a behaviour has taken over the wheels with
-        take_movement_control(): then commands from every other thread are ignored until it hands them back.
+        Sends a velocity command (see ClawPi.set_velocity). While a behaviour is in control, commands from anything that
+        isn't a behaviour or routine are ignored, unless the robot is paused so that a person can drive.
+        In a task or routine it waits while the robot is paused, and raises RunCancelled once it has been stopped.
         """
-        owner = self._movement_owner
-        if owner is not None and owner is not threading.current_thread():
-            return
-        super().set_velocity(linear_x, linear_y, angular_z)
+        self._drive(super().set_velocity, linear_x, linear_y, angular_z)
+
+    def set_motor_speeds(self, m1, m2, m3, m4):
+        """Sets the four wheel motors directly (see ClawPi.set_motor_speeds), with the same checks as set_velocity."""
+        self._drive(super().set_motor_speeds, m1, m2, m3, m4)
+
+    def _drive(self, send, *speeds):
+        """Sends a wheel command if this thread is allowed to drive."""
+        run = self._my_run()
+        self._check_uses_wheels()
+        while True:
+            self.wait_while_paused()
+            with self._wheel_lock:
+                if run is not None and (run.cancelled or self.paused):
+                    continue # Stop or Pause was pressed just now: wait_while_paused deals with it
+                if self._may_drive():
+                    send(*speeds)
+                return
+
+    def _may_drive(self):
+        """False for e.g. a Flask request while a behaviour is in control."""
+        manager = self._manager
+        return self._my_run() is not None or manager is None or self.paused or manager.in_control is None
 
     def stop(self):
-        """Stops the wheels - unless a behaviour has taken over the wheels (it stops them itself when it is done).
-        To stop the wheels whatever is driving them, use cancel_motion() or stop_task()."""
-        owner = self._movement_owner
-        if owner is not None and owner is not threading.current_thread():
-            return
-        super().stop()
+        """Stops the wheels. Whatever is running may start them again: to end it too, use stop_task()."""
+        run = self._my_run()
+        with self._wheel_lock:
+            if not self.is_shutdown:
+                if run is not None and (run.cancelled or self.paused or not run.uses_wheels):
+                    return # already stopped, and someone else may be driving now
+            super().stop()
 
-    @property
-    def movement_controlled(self):
-        """True while a behaviour has taken over the wheels with take_movement_control()."""
-        return self._movement_owner is not None
+    def cancel_motion(self):
+        """Stops the wheels whatever is driving them, and cuts short a move() or rotate_degrees(). One that belongs to
+        a task or routine carries on afterwards unless the task or routine is stopped or paused."""
+        self.stop_count += 1
+        with self._wheel_lock:
+            ClawPi.stop(self)
 
-    @contextmanager
-    def take_movement_control(self):
-        """
-        Lets the code inside a 'with' block be the only thing that can drive the wheels, e.g. a behaviour
-        backing away from a line while a routine is still trying to drive forward:
-
-            with robot.take_movement_control():
-                robot.move_backward(0.5)
-        """
-        with self._movement_lock: # one behaviour at a time
-            self._movement_owner = threading.current_thread()
-            try:
-                yield
-            finally:
-                self._movement_owner = None
-                if not self.is_shutdown:
-                    self.stop()
-
-    #---BEHAVIOURS (each one lives in its own file in robot_behaviours/)-----------------
-    def add_behaviour(self, name, **settings):
-        """
-        Turns on a behaviour: code that keeps running in the background on its own thread, whatever the robot's
-        task or routine is. None are on by default. Adding one that is already on restarts it with the new settings.
-
-            ROBOT.add_behaviour('stay_within_quadrant', degrees=-90)
-
-        Args:
-            name (str): The behaviour's name (see BEHAVIOURS in robot_behaviours/__init__.py).
-            **settings: The behaviour's settings, e.g. degrees=180 for stay_within_quadrant.
-
-        Returns:
-            Behaviour: The running behaviour.
-        """
-        if self.is_shutdown:
-            raise RuntimeError("the robot has been shut down")
-        if name not in BEHAVIOURS:
-            raise ValueError(f"No behaviour called {name!r}. There are: {', '.join(BEHAVIOURS)}")
-        behaviour = BEHAVIOURS[name](self, **settings) # check the settings before stopping an old one
-        self.remove_behaviour(name)
-        self.behaviours[name] = behaviour
-        behaviour.start()
-        return behaviour
-
-    def remove_behaviour(self, name):
-        """Turns off a behaviour. Returns False if it wasn't on."""
-        behaviour = self.behaviours.pop(name, None)
-        if behaviour is None:
-            return False
-        behaviour.stop()
-        return True
-
-    def remove_all_behaviours(self):
-        """Turns off every behaviour."""
-        for name in list(self.behaviours):
-            self.remove_behaviour(name)
+    def _motion_cancelled(self, stops):
+        # In a task or routine, Stop raises RunCancelled (see _drive) and Pause waits, so stop_count isn't used there
+        return self._my_run() is None and self.stop_count != stops
 
     #---DASHBOARD HOLD CONTROLS-------------------------------------------------------
     def hold_action(self, action):
@@ -504,17 +747,16 @@ class RobotInterface(ClawPi):
         Starts (or keeps going) a dashboard hold-down action, e.g. 'forward', 'camera_up' or 'claw_open'.
         The action stops by itself HOLD_TIMEOUT seconds after the last call, so call this again
         (the dashboard does every 0.5 s) for as long as the button is held, and release_hold() when let go.
-        A person pressing a button takes over: a running task or routine is stopped first. While a behaviour is
-        manoeuvring (e.g. backing off a boundary line) presses are ignored until it has finished.
+        A person pressing a button takes over: whatever is running is paused until someone presses Resume. Behaviours
+        don't act while it is paused, so there is no boundary or obstacle protection while a person is driving.
 
         Returns:
             bool: False if the action isn't known.
         """
         if action not in HOLD_ACTIONS or self.is_shutdown:
             return False
-        if self.movement_controlled:
-            return True # a behaviour is manoeuvring (e.g. backing off a line): it finishes first
-        if self.is_busy:
+        if not self.pause('manual driving') and self.is_busy:
+            # Called directly instead of with start_task / start_routine, so it can't be paused
             self.logger.info(f"Dashboard {action} pressed: stopping {self.task or self.routine}")
             self.stop_task()
         with self._hold_lock:
@@ -533,6 +775,9 @@ class RobotInterface(ClawPi):
         spoken move or turn that is running.
         """
         self.override_count += 1
+        manager = self._manager
+        if manager is not None:
+            manager.drop_spoken()
         if stop_wheels and not self.is_shutdown:
             self.cancel_motion()
 
@@ -580,7 +825,9 @@ class RobotInterface(ClawPi):
     def _hold_step(self, action, period):
         """One small step of a held action."""
         if action in HOLD_DRIVES:
-            self.set_velocity(*self.hold_velocity(action)) # resent every step so the wheels keep going
+            with self._wheel_lock:
+                if self._hold[0] == action: # not if it was let go just now
+                    self.set_velocity(*self.hold_velocity(action)) # resent every step so the wheels keep going
         elif action in HOLD_CAMERA:
             pan_dir, tilt_dir = HOLD_CAMERA[action]
             step = CAMERA_SPEED * period
@@ -665,17 +912,19 @@ class RobotInterface(ClawPi):
             if self.is_shutdown:
                 return
             self.is_shutdown = True # from now on nothing new can start, and clean-up code knows not to run
+            self._cancel_run()
             self.task = None
             self.routine = "Shutdown"
         self.logger.info("Shutting down")
         if self.CONFIG is not None:
             self.CONFIG.remove_listener(self.apply_config) # setting changes no longer go to this robot
         self.cancel_motion() # any manoeuvre ends within one step
-        # Behaviours first, before anything they use is stopped. Wait for each one properly.
-        for name in list(self.behaviours):
-            behaviour = self.behaviours.pop(name)
-            if not behaviour.stop(timeout=3.0):
-                self.logger.error(f"Behaviour {name} didn't stop within 3 s")
+        # Wait for the routine or behaviours to end before anything they use is stopped
+        worker = self._worker
+        if worker is not None and self._my_run() is None: # not if one of them is shutting the robot down
+            worker.join(timeout=3.0)
+            if worker.is_alive():
+                self.logger.error(f"{worker.name} didn't stop within 3 s")
         self._hold_quit.set() # end the dashboard safety loop before the ROS connection goes
         if self._hold_thread is not threading.current_thread():
             self._hold_thread.join(timeout=1.0)
@@ -693,7 +942,7 @@ class RobotInterface(ClawPi):
         super().shutdown() # releases the ROS connection
         return
 
-# TEST ROBOT CODE (the routines and tasks are tested in robot.py)
+# TEST ROBOT CODE (the routines and behaviours are tested in robot.py)
 if __name__ == '__main__':
     ROBOT = RobotInterface()
 

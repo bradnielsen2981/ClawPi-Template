@@ -2,7 +2,7 @@
 # A robot routine, called as ROBOT.face_tracking(...). `self` is the robot.
 import time
 
-from .routine_tools import pause_for_behaviour
+from .routine_tools import clamp, routine_running
 
 # How the tracking works: look at a fresh picture, move the camera part of the way toward the face, then WAIT
 # until the camera has stopped and a new picture has been taken before looking again. Moving on every frame
@@ -38,16 +38,10 @@ def face_tracking(self, timelimit=30, recentre=True):
 
     try:
         self.CAMERA.add_detector("detect_face")
-        endtime = time.time() + timelimit
+        endtime = self.run_clock() + timelimit
         look_after = 0 # only use face detections made after this time (after the last move has settled)
 
-        while time.time() < endtime:
-            if self.routine != "face_tracking": # interrupted by a behaviour, or stopped
-                paused = pause_for_behaviour(self, "face_tracking")
-                if paused is None:
-                    break # stopped, so end the routine
-                endtime += paused # the pause doesn't count toward the time limit
-                continue
+        while routine_running(self, "face_tracking", endtime): # handles Stop, Pause and the time limit
             if "detect_face" not in self.CAMERA.get_detectors(): # face detection was turned off: stop tracking
                 self.logger.info("Face detection turned off: face tracking stopped")
                 face_turned_off = True
@@ -68,8 +62,8 @@ def face_tracking(self, timelimit=30, recentre=True):
             error_y = height / 2 - y # positive = face is above centre
 
             # Positive pan turns the camera left and positive tilt turns it up, toward the face
-            pan_step = 0 if abs(error_x) < DEAD_ZONE else max(-MAX_STEP, min(MAX_STEP, error_x * TRACKING_GAIN))
-            tilt_step = 0 if abs(error_y) < DEAD_ZONE else max(-MAX_STEP, min(MAX_STEP, error_y * TRACKING_GAIN))
+            pan_step = 0 if abs(error_x) < DEAD_ZONE else clamp(error_x * TRACKING_GAIN, -MAX_STEP, MAX_STEP)
+            tilt_step = 0 if abs(error_y) < DEAD_ZONE else clamp(error_y * TRACKING_GAIN, -MAX_STEP, MAX_STEP)
             if pan_step or tilt_step:
                 self.point_camera(self.camera_pan + pan_step, self.camera_tilt + tilt_step, duration=MOVE_TIME)
                 look_after = time.time() + MOVE_TIME + SETTLE_TIME
@@ -83,7 +77,7 @@ def face_tracking(self, timelimit=30, recentre=True):
     finally:
         # Always runs - finished, stopped or crashed. Face detection goes off again unless it was on before
         # (other detectors are left as they are, including any turned on while tracking).
-        if not face_was_on or face_turned_off:
+        if self.is_latest_run and (not face_was_on or face_turned_off):
             self.CAMERA.remove_detector("detect_face")
         self.stop_routine()
 

@@ -3,7 +3,7 @@
 
 //---MOVEMENT-------------------------------------------------------------------------
 // The movement and claw buttons are hold-down buttons (see robot_common.js). Stop is a normal click.
-move_stop_button.onclick = function () { end_hold(); post('/stop', {}); };
+move_stop_button.onclick = async function () { end_hold(); show_run_state(await post('/stop', {})); };
 
 //---SENSORS CARD---------------------------------------------------------------------
 var LOW_VOLTAGE = 7.0; // volts, the chip turns red below this

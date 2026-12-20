@@ -42,6 +42,7 @@ import numpy as np
 
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 from loggerinterface import get_logger
+from codefinder import describe_function
 
 # --- WonderEcho Pro hardware ---------------------------------------------------------------
 ALSA_DEVICE = 'plughw:CARD=Device,DEV=0'   # The WonderEcho's sound card (speaker and microphone)
@@ -500,35 +501,8 @@ class MicStream():
 #-------------------------------------------
 # The Voice Agent Object
 
-def describe_function(function):
-    """
-    Reads a task or routine's docstring and arguments, for its voice command.
-
-    Returns:
-        tuple: (description, parameters) - the first paragraph of the docstring, and JSON schema properties for
-               the arguments with a number, text or true/false default (others, e.g. lists, are left out).
-    """
-    doc = inspect.getdoc(function) or ''
-    description = ' '.join(doc.split('\n\n')[0].split()) or function.__name__.replace('_', ' ')
-    arg_help = dict(re.findall(r'^\s*(\w+)\s*\([^)]*\):\s*(.+)$', doc, flags=re.MULTILINE))
-    parameters = {}
-    for name, parameter in inspect.signature(function).parameters.items():
-        default = parameter.default
-        if name == 'self' or default is inspect.Parameter.empty:
-            continue
-        if isinstance(default, bool):
-            kind = 'boolean'
-        elif isinstance(default, (int, float)):
-            kind = 'number'
-        elif isinstance(default, str):
-            kind = 'string'
-        else:
-            continue
-        parameters[name] = {'type': kind}
-        if name in arg_help:
-            parameters[name]['description'] = arg_help[name].strip()
-    return description, parameters
-
+# The reply when a spoken action is cut short (see _do)
+INTERRUPTED = "I was interrupted before I finished."
 
 class Superseded(Exception):
     """A newer command arrived, so the one being worked on is dropped (see process_text)."""
@@ -614,7 +588,8 @@ class VoiceAgentInterface():
         self._conversation = deque(maxlen=12)  # Recent chat turns, so follow-up questions make sense
 
         # Commands the agent can carry out: name -> {'function', 'description', 'parameters'}
-        self.commands = {}
+        self.commands = {}                # replaced, never changed in place: other threads may be reading it
+        self._robot_commands = set()      # the ones made from the robot's behaviours and routines
         self._add_default_commands()
 
         self._vosk_model = None
@@ -1360,7 +1335,8 @@ class VoiceAgentInterface():
         if not any(word in STOP_WORDS for word in words):
             return
         recogniser.Reset()
-        busy = getattr(self.robot, 'is_active', getattr(self.robot, 'is_busy', True))
+        # is_busy includes a paused task, so "stop" still ends it
+        busy = getattr(self.robot, 'is_busy', True) or getattr(self.robot, 'dashboard_driving', False)
         if not (busy or self._doing_steps) or time.monotonic() - self._last_stop_word < 2.0:
             return
         self._last_stop_word = time.monotonic()
@@ -1981,7 +1957,7 @@ class VoiceAgentInterface():
         return result['response']
 
     # How a step's result starts when it couldn't be done (see _take_over and run_command)
-    STEP_FAILED = ('Sorry,', "You're driving me", "I'm busy getting")
+    STEP_FAILED = ('Sorry,', "You're driving me", INTERRUPTED)
 
     def _run_steps(self, steps, actions, number):
         """
@@ -2171,15 +2147,15 @@ class VoiceAgentInterface():
         Example:
             VOICE.add_command('dance', my_dance, "Makes the robot dance", phrases=['dance'])
         """
-        self.commands[name] = {
+        self.commands = {**self.commands, name: {
             'function': function, 'description': description,
             'parameters': {'type': 'object', 'properties': parameters or {}, 'required': []},
             'phrases': [p.lower() for p in (phrases or [])],
-        }
+        }}
 
     def remove_command(self, name):
         """Forgets a command (including the built-in ones, e.g. remove_command('move'))."""
-        self.commands.pop(name, None)
+        self.commands = {key: command for key, command in self.commands.items() if key != name}
 
     def run_command(self, name, **arguments):
         """
@@ -2208,21 +2184,31 @@ class VoiceAgentInterface():
 
     def add_robot_commands(self, robot):
         """
-        Makes a voice command for each of the robot's tasks (robot.TASKS, in robot.py) and routines
+        Makes a voice command for each of the robot's goal behaviours (in robot_behaviours/) and routines
         (robot.ROUTINES, in robot_routines/), so "start face tracking" or "start automated search" works.
         Each command starts the task or routine on its own thread (robot.start_task / robot.start_routine) and
         answers straight away, so the agent keeps listening and "stop" still works while it runs.
         The description and settings come from the function's docstring and arguments, so a new task or routine
-        becomes a voice command just by being added to TASKS or ROUTINES.
+        becomes a voice command by itself. Call it again after the files have been reloaded.
         """
-        for kind, names, start in (('task', getattr(robot, 'TASKS', []), robot.start_task),
+        for name in self._robot_commands: # from last time
+            self.remove_command(name)
+        self._robot_commands = set()
+        goals = getattr(robot, 'GOAL_BEHAVIOURS', {}) # name -> class; setup() has the settings
+        for kind, names, start in (('task', [*goals, *getattr(robot, 'TASKS', [])], robot.start_task),
                                    ('routine', getattr(robot, 'ROUTINES', []), robot.start_routine)):
             for name in names:
-                function = getattr(type(robot), name, None)
+                function = goals[name].setup if name in goals else getattr(type(robot), name, None)
                 if function is None:
                     self.logger.warning(f"{kind} {name} is listed but doesn't exist")
                     continue
+                if name in self.commands:
+                    self.logger.warning(f"{kind} {name} has no voice command: there is already one called {name}")
+                    continue
+                self._robot_commands.add(name)
                 description, parameters = describe_function(function)
+                if name in goals:
+                    description = goals[name].about()
                 spoken = name.replace('_', ' ')
                 if 'timelimit' in parameters: # tell the model the voice time limit, not the function's own default
                     default, limit = self._voice_timelimits(name, function)
@@ -2268,17 +2254,24 @@ class VoiceAgentInterface():
 
     def _take_over(self, wheels=False):
         """
-        A spoken action (move, turn, claw...) is a person taking over, so a running task or routine is stopped
-        first. Returns a reason to refuse instead if a behaviour is manoeuvring (it finishes first), or for a wheel
-        command (wheels=True) while a dashboard drive button is held (the dashboard wins), else None.
+        A spoken action (move, turn, claw...) is a person taking over, so a running routine is stopped first. (While
+        behaviours are being played, the action interrupts the robot's goal instead: see _do.) Returns a reason to
+        refuse for a wheel command (wheels=True) while a dashboard drive button is held (the dashboard wins), else None.
         """
         robot = self._need_robot()
         if wheels and getattr(robot, 'dashboard_driving', False):
             return "You're driving me from the dashboard, so I'll leave the wheels to you."
-        if getattr(robot, 'movement_controlled', False):
-            return "I'm busy getting out of the way. Try again in a moment."
-        if getattr(robot, 'is_busy', False):
+        if getattr(robot, 'is_busy', False) and not getattr(robot, 'behaviours', None):
             robot.stop_task()
+        return None
+
+    def _do(self, name, function):
+        """Does a spoken action. Returns None, or what to say if a more important behaviour or a person cut it short."""
+        robot = self._need_robot()
+        if not hasattr(robot, 'do_spoken'): # a plain ClawPi
+            function()
+        elif not robot.do_spoken(name, function):
+            return INTERRUPTED
         return None
 
     #-------------------------------------------
@@ -2342,11 +2335,9 @@ class VoiceAgentInterface():
         if distance:
             seconds = abs(distance) / speed
         seconds = min(float(seconds or 2.0), 5.0)  # Safety limit for spoken commands
-        if direction in ('forward', 'backward'):
-            robot.move_forward(seconds, direction=direction)
-        else:
-            robot.move_sideways(seconds, direction=direction)
-        return f"I moved {direction} for {seconds:g} seconds."
+        move = robot.move_forward if direction in ('forward', 'backward') else robot.move_sideways
+        interrupted = self._do('spoken_move', lambda: move(seconds, direction=direction))
+        return interrupted or f"I moved {direction} for {seconds:g} seconds."
 
     def _cmd_drive(self, direction='left', seconds=None):
         robot = self._need_robot()
@@ -2355,9 +2346,9 @@ class VoiceAgentInterface():
             return refusal
         seconds = min(float(seconds or 2.0), 5.0)  # Safety limit for spoken commands
         turn = getattr(robot, 'TURN_SPEED', DRIVE_TURN_SPEED)
-        robot.move(seconds, linear_x=getattr(robot, 'DRIVE_SPEED', DRIVE_SPEED),
-                   angular_z=turn if direction == 'left' else -turn)
-        return f"I drove {direction} for {seconds:g} seconds."
+        interrupted = self._do('spoken_drive', lambda: robot.move(
+            seconds, linear_x=getattr(robot, 'DRIVE_SPEED', DRIVE_SPEED), angular_z=turn if direction == 'left' else -turn))
+        return interrupted or f"I drove {direction} for {seconds:g} seconds."
 
     def _colour_names(self):
         """The colours the camera knows (from its colour settings), e.g. ['red', 'green', 'blue', ...]."""
@@ -2401,12 +2392,14 @@ class VoiceAgentInterface():
         if refusal:
             return refusal
         degrees = max(-360.0, min(360.0, float(degrees)))
-        try:
-            robot.rotate_degrees(degrees)
-        except RuntimeError:  # No odometry: turn for the time it should take
-            speed = getattr(robot, 'default_turn_speed', 1.0)
-            robot.rotate(abs(math.radians(degrees)) / speed, 'anticlockwise' if degrees > 0 else 'clockwise')
-        return f"I turned {'left' if degrees > 0 else 'right'} {abs(degrees):g} degrees."
+        def turn():
+            try:
+                robot.rotate_degrees(degrees)
+            except RuntimeError:  # No odometry: turn for the time it should take
+                speed = getattr(robot, 'default_turn_speed', 1.0)
+                robot.rotate(abs(math.radians(degrees)) / speed, 'anticlockwise' if degrees > 0 else 'clockwise')
+        interrupted = self._do('spoken_turn', turn)
+        return interrupted or f"I turned {'left' if degrees > 0 else 'right'} {abs(degrees):g} degrees."
 
     def _cmd_stop(self):
         robot = self._need_robot()
@@ -2421,13 +2414,15 @@ class VoiceAgentInterface():
         task, routine = getattr(robot, 'task', None), getattr(robot, 'routine', 'Ready')
         parts = []
         if task:
-            parts.append(f"I'm doing the task {task.replace('_', ' ')}")
+            parts.append(f"I'm doing {task.replace('_', ' ')}")
         if routine not in ('Ready', 'Shutdown', None):
             parts.append(f"running {routine.replace('_', ' ')}")
-        behaviours = list(getattr(robot, 'behaviours', {}))
+        behaviours = list(getattr(robot, 'behaviours', []))
+        if getattr(robot, 'paused', False):
+            parts.append("but I'm paused" if parts else "I'm paused")
         text = (', '.join(parts) + '.') if parts else "I'm not doing anything right now."
         if behaviours:
-            text += " My behaviours on are " + ' and '.join(b.replace('_', ' ') for b in behaviours) + "."
+            text += " The behaviours I'm using are " + ' and '.join(b.replace('_', ' ') for b in behaviours) + "."
         return text[0].upper() + text[1:]
 
     def _cmd_claw(self, action='open'):
@@ -2435,8 +2430,8 @@ class VoiceAgentInterface():
         refusal = self._take_over()
         if refusal:
             return refusal
-        robot.open_claw() if action == 'open' else robot.close_claw()
-        return f"Claw {'opened' if action == 'open' else 'closed'}."
+        interrupted = self._do('spoken_claw', robot.open_claw if action == 'open' else robot.close_claw)
+        return interrupted or f"Claw {'opened' if action == 'open' else 'closed'}."
 
     def _cmd_look(self, direction='up', degrees=None):
         robot = self._need_robot()
@@ -2457,22 +2452,20 @@ class VoiceAgentInterface():
         refusal = self._take_over()
         if refusal:
             return refusal
-        robot.lift_claw() if action == 'raise' else robot.lower_claw()
-        return f"Arm {'raised' if action == 'raise' else 'lowered'}."
+        interrupted = self._do('spoken_arm', robot.lift_claw if action == 'raise' else robot.lower_claw)
+        return interrupted or f"Arm {'raised' if action == 'raise' else 'lowered'}."
 
     def _cmd_pick_up(self):
         refusal = self._take_over()
         if refusal:
             return refusal
-        self._need_robot().pick_up()
-        return "I picked it up."
+        return self._do('spoken_pick_up', self._need_robot().pick_up) or "I picked it up."
 
     def _cmd_put_down(self):
         refusal = self._take_over()
         if refusal:
             return refusal
-        self._need_robot().put_down()
-        return "I put it down."
+        return self._do('spoken_put_down', self._need_robot().put_down) or "I put it down."
 
     def _cmd_emotion(self, emotion='happy'):
         self._need_robot().show_emotion(emotion)

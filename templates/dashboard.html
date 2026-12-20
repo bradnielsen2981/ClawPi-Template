@@ -36,6 +36,9 @@
 
         {% include "parts/camera_card.html" %}
 
+        {# Play, pause and resume the routines in the robot_routines folder #}
+        {% include "parts/tester_card.html" %}
+
         <div id="robot_buttons" class="d-flex flex-column gap-4">
 
             {% include "parts/robot_controls.html" %}
@@ -153,6 +156,7 @@
 {% block scripts %}
     <script> robot_loaded = {{robot_loaded}}; </script>
     <script src="/static/js/robot_common.js"></script>
+    <script src="/static/js/tester_card.js"></script>
     <script src="/static/js/voice_card.js"></script>
     <script src="/static/js/lcd_card.js"></script>
     <script src="/static/js/dashboard.js"></script>
