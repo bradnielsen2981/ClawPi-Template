@@ -5,43 +5,153 @@ commented out) are rebuilt here as routines and behaviours inside the web app. T
 detectors and interfaces instead of separate ROS nodes. Write new code with the app's interfaces; use the Hiwonder
 code only to look up tuning values (speeds, PID gains, servo limits).
 
-- **Routine** (`robot_routines/`): one job in the foreground, with a time limit. Only one runs at a
-  time, and Stop ends it. Started with `ROBOT.start_routine('name', ...)`.
-- **Behaviour** (`robot_behaviours/`): runs in the background on its own thread, on top of any
-  routine. Turned on with `ROBOT.add_behaviour('name', ...)`. Best for cheap sensors (lidar, line sensors).
-  A behaviour that needs pose, hand or expression detection keeps that heavy model running all the time.
+| Layer | Question it answers | Example |
+|---|---|---|
+| **Routine** (`robot_routines/`) | How do I do one action? | `move_direction_until_detection` |
+| **Task** (`robot.py`) | What steps achieve the goal? | Search, approach, grab, return |
+| **Behaviour** (`robot_behaviours/`) | When should I act, and how important is it? | Avoid obstacles; run the search task |
+
+- **Routine:** one action in the foreground, with a time limit. Only one runs at a time, and Stop ends it. It can be
+  called by a task, a behaviour, the voice agent or the dashboard.
+- **Behaviour:** checked many times a second by the behaviour manager (0.2). When several want the wheels, the most
+  important one gets them. A behaviour that needs pose, hand or expression detection keeps that heavy model running
+  all the time, so cheap sensors (lidar, line sensors) are best.
 
 ---
 
 ## Phase 0: groundwork (do first, makes every later step smaller)
 
-### 0.1 Shared routine helpers (`robot_routines/routine_tools.py`)
+Build and test it on the robot in three stages, committing after each one, so the app always works:
+- **Stage A, safe control of one run:** 0.1, 0.3 and 0.6, plus the hardware checks in 0.7.
+- **Stage B, the card in Routines mode:** 0.4, and 0.5 without the Behaviours mode.
+- **Stage C, behaviours:** 0.2, then the card's Behaviours mode.
+
+### 0.1 Fix: Stop must end the whole task
+Now, if a task calls two routines in a row, Stop ends the first but the second can still start and drive.
+- Each run started by `_start_worker` gets its own "cancelled" flag, set by Stop.
+- `set_routine()` raises `RunCancelled` when the run that called it has been cancelled, and wheel commands from a
+  cancelled run are ignored, even if its code is still going. Its clean-up mustn't disturb the run that replaced it
+  either: `stop_routine()` and putting detectors back do nothing once a newer run has started.
+- `RunCancelled` is a `BaseException`, so a routine's `except Exception` doesn't treat Stop as a crash and shut the
+  robot down.
+
+**Done when:** pressing Stop during the first of two routines in a task means the second never moves the robot.
+
+### 0.2 Behaviour manager
+Replaces one thread per behaviour with one manager that decides who is in control:
+- **Manager thread:** each frame, asks every behaviour that is on a quick `wants_control()`, most important first.
+  It logs a warning when a check is slow, because a slow check holds up all the others.
+- **Action:** the winner's `act()` runs on its own thread, so it may take seconds and can call routines and tasks.
+  Only one has the wheels. When a more important behaviour wants control, the wheels stop, the current `act()` is
+  cancelled as in 0.1, and it gets another turn later. The new one starts after at most 0.6 s (a routine can be
+  waiting 0.5 s for a camera frame), even if the old code hasn't finished, so a student's loop that never checks can't
+  block a safety behaviour.
+
+Rules:
+- **Order of importance:** manual driving, then safety behaviours, then voice commands, then goal behaviours. The
+  order of the behaviours themselves is chosen on the dashboard (0.5); each has a sensible default `priority`.
+- **`act()` starts again from the top** after being interrupted, so a behaviour keeps its progress on `self`
+  (e.g. `self.holding_block`). Its time limit counts from Play, not from the latest restart, or it might never end.
+- **Behaviours that don't use the wheels** (`uses_wheels = False`, e.g. `fall_alert`) run alongside the one in
+  control instead of competing with it. Each runs its `act()` on its own thread, because speaking or beeping takes
+  seconds and would hold up the safety checks.
+- Behaviours only act between Play and Stop.
+
+Convert `stay_within_quadrant` to the new methods, and add a low-priority `search_and_retrieve` behaviour that runs
+the `automated_search` task. That task is empty (students fill it in), so test with a small example behaviour,
+`explore`, which drives forward until something is detected and then turns.
+
+**Done when:** with `explore` on as well, a boundary line interrupts it, the robot backs off and turns, and
+`explore` then starts again. Test the priority rules first with a pretend robot, without hardware.
+
+### 0.3 Pause and resume
+- `ROBOT.pause()` stops the wheels and holds everything where it is. `ROBOT.resume()` carries on. Time spent paused
+  doesn't count toward a time limit.
+- While paused, wheel commands from the paused run are ignored, so it can't fight the person driving, even if its code
+  doesn't check for the pause.
+- Routines wait inside their loop check (`routine_running`, 0.6). `move()` and `rotate_degrees()` also wait, so
+  pausing halfway through a 2 second move leaves the rest of the move to finish.
+- **Manual driving pauses:** holding a dashboard drive button calls `pause()` instead of stopping the task. Letting go
+  does NOT resume: someone has to press Resume, so the robot never drives off unexpectedly.
+- Drive buttons also work while a behaviour is manoeuvring (now they are ignored). This means boundary and obstacle
+  protection is off during manual driving.
+- A routine that depends on where the robot is may find things have moved after a manual drive.
+
+**Done when:** pausing, driving the robot by hand and pressing Resume carries on with the same routine or behaviours.
+
+### 0.4 Find routines and behaviours by reading their folders
+The two `__init__.py` files scan their folder instead of keeping a list by hand:
+- **Routine:** a file `follow_colour.py` containing a function `follow_colour`. Files without a function of the same
+  name (`routine_tools.py`) are skipped.
+- **Behaviour:** any `Behaviour` subclass with a `name`.
+- **Settings** are read from the function's arguments and defaults (from `setup()` for a behaviour), and the
+  description from its docstring. `describe_function()` in `voiceagentinterface.py` already does most of this, so
+  move it somewhere both can use.
+- **A file with a mistake in it** must not stop the app: it is left out, and its error and line number are reported.
+- **Reload:** files can be read again without restarting the app, but only while nothing is running. This also
+  refreshes the voice commands.
+
+**Done when:** a new file dropped into either folder appears after Reload with no other edits, and a file with a
+syntax error shows its error while everything else still works.
+
+### 0.5 Dashboard card: Robot Tester
+In the left column under the camera, so the picture can be watched while testing
+(`templates/parts/tester_card.html`, `static/js/tester_card.js`, `routes/tester.py`).
+
+```
++- Robot Tester ------------ [ Routines | Behaviours ] -+
+|  ROUTINES MODE                                        |
+|  Routine   [ move_toward_colour_detected  v ]         |
+|  Drives toward a colour seen by the camera...         |
+|  colour [ red ]   timelimit [ 5 ]   mode [ turning ]  |
+|                                                       |
+|  BEHAVIOURS MODE                 most important first |
+|  1 [x] stay_within_quadrant      [up] [down] settings |
+|  2 [x] search_and_retrieve       [up] [down] settings |
+|  - [ ] avoid_obstacles                                |
+|                                                       |
+|  [ Play ]  [ Pause ]  [ Resume ]             [Reload] |
+|  In control: stay_within_quadrant (line seen)         |
++-------------------------------------------------------+
+```
+
+- **Mode switch:** Routines or Behaviours, one at a time. Switching mode stops whatever is running. No behaviours run
+  in Routines mode, so a routine is tested by itself, without boundary or obstacle protection.
+- **Routines mode:** choose one; its settings appear with their defaults filled in.
+- **Behaviours mode:** tick the ones to use and put them in order with the up and down buttons (easier than dragging on
+  a tablet). Show a warning when a goal behaviour is placed above a safety one. The choices and order are remembered.
+- **Buttons:**
+
+  | State | Play | Pause | Resume |
+  |---|---|---|---|
+  | Stopped | on | off | off |
+  | Running | off | on | off |
+  | Paused (by the button or by manual driving) | off | off | on |
+
+  The red Stop button on the Movement card ends the run and returns to Stopped. Closing the browser doesn't stop it.
+- **Status line:** what is in control and why, or why it is paused ("Paused: manual driving").
+- **Files with errors** are listed on the card with the line number.
+- **Routes:** `GET /tester/list`, and POST `/tester/play`, `/tester/pause`, `/tester/resume`, `/tester/reload`. Only
+  names found in the folders are accepted, and settings are checked against the function's arguments. The card's state
+  is added to the `/sensor_data` poll, so every open browser shows the same thing.
+- Replaces `/start_face_tracking` and `/start_automated_search`.
+
+**Done when:** every routine and behaviour in the two folders can be played, paused and resumed from the card, and
+changing the order of two behaviours changes which one wins.
+
+### 0.6 Shared routine helpers (`robot_routines/routine_tools.py`)
 Every routine repeats the same setup, loop check and cleanup (see `face_tracking.py`). Add:
 - `using_detectors(robot, *names)`: a context manager that turns the detectors on and, when finished, puts back
   exactly what was on before (uses `CAMERA.get_detectors()` / `set_detectors()`).
-- `routine_running(robot, name, endtime)`: the loop check. It returns False when stopped and handles
-  `pause_for_behaviour`, including adding the pause to the time limit. Each loop then becomes
-  `while routine_running(...):`.
+- `routine_running(robot, name, endtime)`: the loop check. It returns False when stopped and waits while paused,
+  adding the pause to the time limit. Each loop then becomes `while routine_running(...):`. It replaces
+  `pause_for_behaviour`. Build this together with 0.3, which needs it.
 - `clamp(value, low, high)` and a small `PID` class (proportional gain, and optionally integral and derivative
   gains), shared by the tracking routines.
 
-**Done when:** `face_tracking.py` is rewritten to use these helpers and behaves the same.
+**Done when:** the three existing routines use these helpers and behave the same.
 
-### 0.2 Dashboard: Routines and Behaviours menus
-At the moment each routine needs its own Flask route and button (`/start_face_tracking`). Replace that with:
-- **`/start_routine`** (POST `name` plus settings as JSON) → `ROBOT.start_routine(name, **settings)`. Only names
-  in `ROBOT.ROUTINES` are accepted.
-- **`/set_behaviour`** (POST `name`, `on`, settings) → `add_behaviour` / `remove_behaviour`. Only names in
-  `BEHAVIOURS` are accepted.
-- **Dashboard:** a **Routines** dropdown (pick one, then Start) and a **Behaviours** dropdown with a checkbox
-  for each, kept in step with what is running by the existing `/sensor_data` poll (it already returns
-  `routine` and `behaviours`).
-- Keep the **Track face** button as a shortcut.
-
-**Done when:** every routine and behaviour registered in the two `__init__.py` files appears on the dashboard
-with no extra code.
-
-### 0.3 Check the hardware directions once
+### 0.7 Check the hardware directions once
 Write down the results at the top of `routine_tools.py`:
 - **Lidar:** does angle 0 point straight ahead on the ClawPi, and is 90 its left? Put a box in front of the
   robot, then to its left, and read `get_distance_ahead()` and `get_distance_left()`.
@@ -55,18 +165,19 @@ Write down the results at the top of `routine_tools.py`:
 
 ### 1.1 Behaviour `avoid_obstacles` (from `lidar_controller` mode 1)
 - **File:** `robot_behaviours/avoid_obstacles.py`
-- **Settings:** `distance=0.25` (m), `width=60` (degrees of the front arc), `action='stop'` or `'steer'`
-- **Logic:** checks 20 times a second, only while `robot.is_active`, and only when the robot is moving forward
-  (the commanded velocity has linear x > 0). If `LIDAR.is_clear(distance, 0, width)` is False:
-  - `stop`: take movement control, stop, then `interrupt_routine` (the routine pauses and carries on when the
-    way is clear).
+- **Settings:** `distance=0.25` (m), `width=60` (degrees of the front arc), `action='steer'` or `'stop'`
+- **Logic:** `wants_control()` is True when `LIDAR.is_clear(distance, 0, width)` is False and the robot is moving
+  forward (the commanded velocity has linear x > 0). It stays True until the way is clear. `act()` does one of:
+  - `stop`: stop and wait. The behaviour it interrupted starts again once the way is clear. At a wall that is never,
+    so `steer` is the better choice with a goal behaviour.
   - `steer`: also turn toward `get_clearest_direction()` until the front arc is clear.
 - **Watch out for:**
   - Never block reversing away from something.
   - Allow up to 1 s for the lidar to start (the `LIDAR` property starts it).
   - Don't let `move_toward_colour_detected` and later routines fight with it.
-- **Done when:** driving at a wall with the dashboard's hold buttons stops the robot short of it, and a
-  routine paused by it carries on once the wall is moved.
+- **Done when:** a goal behaviour driving at a wall is turned away short of it and carries on. With `action='stop'` it
+  waits, then starts again once the wall is moved.
+  (It doesn't act during manual driving, see 0.3.)
 
 ### 1.2 Routine `follow_line_sensors` (from `line_infrared_following`)
 - **File:** `robot_routines/follow_line_sensors.py`
@@ -156,8 +267,8 @@ Write down the results at the top of `routine_tools.py`:
 - **Settings:** `hold_seconds=2`, `say=True`
 - **Detector:** turns on `detect_pose` itself and leaves it on. Note the CPU cost in the docstring.
 - **Logic:** if `fallen` is seen continuously for `hold_seconds`: beep three times, show a `crying` face on the
-  LCD, and say "Are you all right?" through `SOUND`. Wait 10 s before it can alert again. It doesn't move the
-  wheels, so it works even while the robot is idle.
+  LCD, and say "Are you all right?" through `SOUND`. Wait 10 s before it can alert again. It doesn't use the
+  wheels (`uses_wheels = False`), so it runs alongside whatever is in control.
 - **Done when:** lying down in view sets it off once, and standing up resets it.
 
 ---
@@ -195,7 +306,7 @@ Write down the results at the top of `routine_tools.py`:
 ### 3.3 Behaviour `stop_on_palm` (new, a safety feature)
 - **File:** `robot_behaviours/stop_on_palm.py`
 - **Detector:** `detect_hand` (kept on)
-- **Logic:** while `robot.is_active`, an `open_palm` held for 0.5 s stops the routine, the same as the
+- **Logic:** `uses_wheels = False`. An `open_palm` held for 0.5 s stops everything, the same as the
   dashboard's Stop. Low cost if `detect_hand` is already on for another reason.
 - **Done when:** holding up a palm stops `wander` or `follow_colour`.
 
@@ -211,7 +322,7 @@ Write down the results at the top of `routine_tools.py`:
   1. Scan by panning the camera from side to side. Hiwonder's sweep runs from `YAW_SCAN_START` 650 to
      `YAW_SCAN_END` 2250 µs.
   2. Turn the robot to face the block, then `follow_colour`-style approach until the block reaches a set area
-     and position low in the picture. Calibrate these in Phase 0.3.
+     and position low in the picture. Calibrate these in Phase 0.7.
   3. Lower and open the claw, creep forward the last few centimetres, close it, and lift.
   4. Check the grip: the colour should now sit in a known spot in the picture, or retry once.
 - **Done when:** it picks up a 3 cm block placed anywhere within 1 m in front of it, 4 times out of 5.
@@ -233,19 +344,17 @@ Write down the results at the top of `routine_tools.py`:
 - **`app/hand_gesture`** (moving the robot by drawing shapes with a fingertip): low value. Do it last, if at all.
 
 ## Every new routine or behaviour also needs
-1. Registering:
-   - a routine: import it in `robot_routines/__init__.py`, add it to the `Routines` class and to the `ROUTINES`
-     list (this makes it a voice command too);
-   - a behaviour: add it to `BEHAVIOUR_CLASSES`.
+1. The right name, so it is found (see 0.4): a routine's function has the same name as its file; a behaviour's class
+   sets `name`. Nothing else needs registering.
 2. A docstring with its settings, written the way the existing routines' docstrings are.
-3. Clean-up in `finally`: stop the wheels, put the detectors back, `stop_routine()`. On a crash,
+3. For a routine, clean-up in `finally`: stop the wheels, put the detectors back, `stop_routine()`. On a crash,
    `emergency_shutdown`, as in `face_tracking`.
 4. A test on the robot with `avoid_obstacles` switched on, once that exists.
 
 ## Order and rough size
 | Step | Items | Size |
 |---|---|---|
-| Phase 0 | Helpers, dashboard menus, direction checks | 1 session |
+| Phase 0 | Stop fix, behaviour manager, pause and resume, folder scanning, Robot Tester card, helpers, direction checks | 2-3 sessions |
 | Phase 1 | `avoid_obstacles`, `follow_line_sensors`, `wander`, `follow_nearest`, `guard` | 1-2 sessions |
 | Phase 2 | `follow_colour`, `follow_line_camera`, `pose_control`, `fall_alert` | 1-2 sessions |
 | Phase 3 | `hand_control`, `mirror_expression`, `stop_on_palm` | 1 session, plus tuning with a person |
