@@ -26,7 +26,7 @@ def stop():
         robot.stop_task()
     return jsonify({'message':'stop'})
 
-# Start the face tracking routine (interfaces/robot_routines/face_tracking.py): the camera pans and tilts to keep
+# Start the face tracking routine (robot_routines/face_tracking.py): the camera pans and tilts to keep
 # the biggest face in the middle of the picture. It runs on its own thread; Stop ends it.
 FACE_TRACKING_TIMELIMIT = 300 # seconds before tracking stops by itself
 

@@ -1,6 +1,6 @@
 # This is where your main robot code resides. It brings everything together:
 #   RobotInterface (interfaces/robotinterface.py) - the robot's hardware, camera, sensors, sound and safety
-#   Routines (interfaces/robot_routines/)          - routines: loops that do one thing, e.g. drive toward a colour
+#   Routines (robot_routines/)                     - routines: loops that do one thing, e.g. drive toward a colour
 #   Robot (this file)                              - tasks: a combination of routines that achieves a goal
 #
 # The self.task and self.routine variables keep track of what the robot is doing:
@@ -11,7 +11,7 @@
 
 import logging, sys, os, time
 from interfaces.robotinterface import RobotInterface
-from interfaces.robot_routines import Routines
+from robot_routines import Routines
 from interfaces.databaseinterface import Database
 from interfaces.configinterface import Config
 

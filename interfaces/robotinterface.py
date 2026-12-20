@@ -15,6 +15,7 @@ import time, sys, os, math, logging, threading
 from contextlib import contextmanager
 
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) # the project folder, for robot_behaviours/
 
 from clawpiinterface import (ClawPi, SERVO_LIMITS, CAMERA_PAN_SERVO_ID, CAMERA_TILT_SERVO_ID, CAMERA_PAN_TRIM,
                              CAMERA_TILT_TRIM, CAMERA_ANGLE_LIMIT, CAMERA_TILT_DOWN_LIMIT, CLAW_GRIP_SERVO_ID, CLAW_LIFT_SERVO_ID, CLAW_OPEN, CLAW_CLOSED,

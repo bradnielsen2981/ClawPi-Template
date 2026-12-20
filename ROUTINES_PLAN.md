@@ -5,9 +5,9 @@ commented out) are rebuilt here as routines and behaviours inside the web app. T
 detectors and interfaces instead of separate ROS nodes. Write new code with the app's interfaces; use the Hiwonder
 code only to look up tuning values (speeds, PID gains, servo limits).
 
-- **Routine** (`interfaces/robot_routines/`): one job in the foreground, with a time limit. Only one runs at a
+- **Routine** (`robot_routines/`): one job in the foreground, with a time limit. Only one runs at a
   time, and Stop ends it. Started with `ROBOT.start_routine('name', ...)`.
-- **Behaviour** (`interfaces/robot_behaviours/`): runs in the background on its own thread, on top of any
+- **Behaviour** (`robot_behaviours/`): runs in the background on its own thread, on top of any
   routine. Turned on with `ROBOT.add_behaviour('name', ...)`. Best for cheap sensors (lidar, line sensors).
   A behaviour that needs pose, hand or expression detection keeps that heavy model running all the time.
 
