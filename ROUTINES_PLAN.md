@@ -264,7 +264,8 @@ on the real robot, `guard` first (it only turns on the spot, and shows whether t
 then `follow_nearest`, `wander`, `avoid_obstacles` and `follow_line_sensors`.
 
 **22 December 2026:** Phase 2 started before the robot tests, as asked. 2.1 `follow_colour` is written and passes
-the tests with a pretend robot, and so are 2.2 `follow_line_camera` and 2.3 `pose_control`. Next: 2.4 `fall_alert`.
+the tests with a pretend robot, and so are 2.2 `follow_line_camera`, 2.3 `pose_control` and 2.4 `fall_alert`: all of Phase 2 is written.
+Next: test Phases 1 and 2 on the real robot, or start Phase 3 with 3.1 `hand_control`.
 
 ---
 
@@ -335,6 +336,10 @@ the tests with a pretend robot, and so are 2.2 `follow_line_camera` and 2.3 `pos
   LCD, and say "Are you all right?" through `SOUND`. Wait 10 s before it can alert again. It doesn't use the
   wheels (`uses_wheels = False`), so it runs alongside whatever is in control.
 - **Done when:** lying down in view sets it off once, and standing up resets it.
+- *Written, and passing `tests/test_fall_alert.py` with a pretend robot and camera. Still to do: the test on the
+  real robot.* It re-arms only when the person is seen not lying down: losing sight of someone on the floor doesn't
+  count as them getting up. It speaks with `force=True`, so the alert is heard even with the voice switched off.
+  It adds `fallen` to the pose detector's gestures if something (e.g. `pose_control`) left it out.
 
 ---
 

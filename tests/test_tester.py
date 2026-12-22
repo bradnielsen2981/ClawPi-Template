@@ -37,7 +37,7 @@ class Folders(unittest.TestCase):
         self.assertEqual((robot_routines.ERRORS, robot_behaviours.ERRORS), ([], []))
         self.assertEqual(robot_routines.Routines.ROUTINES,
                          ['face_tracking', 'follow_colour', 'follow_line_camera', 'follow_line_sensors', 'follow_nearest', 'guard', 'move_direction_until_detection', 'move_toward_colour_detected', 'pose_control', 'wander'])
-        self.assertEqual(sorted(robot_behaviours.BEHAVIOURS), ['automated_search', 'avoid_obstacles', 'explore', 'stay_within_quadrant'])
+        self.assertEqual(sorted(robot_behaviours.BEHAVIOURS), ['automated_search', 'avoid_obstacles', 'explore', 'fall_alert', 'stay_within_quadrant'])
         self.assertEqual(sorted(robot_behaviours.GOAL_BEHAVIOURS), ['automated_search', 'explore'])
 
     def test_routine_files(self):
@@ -125,7 +125,7 @@ class Folders(unittest.TestCase):
 
             # Behaviours
             self.assertEqual([(b['name'], b['goal']) for b in listed['behaviours']],
-                             [('stay_within_quadrant', False), ('avoid_obstacles', False), ('automated_search', True), ('explore', True)])
+                             [('fall_alert', False), ('stay_within_quadrant', False), ('avoid_obstacles', False), ('automated_search', True), ('explore', True)])
             play = lambda *chosen: client.post('/tester/play', data={'mode': 'behaviours', 'behaviours': json.dumps(chosen)})
             for wrong in ((), ({'name': 'no'},), ('x',), ({'name': 'explore', 'settings': {'distance': 'far'}},),
                           ({'name': 'stay_within_quadrant', 'settings': {'degrees': '0'}},)):
