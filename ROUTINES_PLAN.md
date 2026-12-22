@@ -264,7 +264,7 @@ on the real robot, `guard` first (it only turns on the spot, and shows whether t
 then `follow_nearest`, `wander`, `avoid_obstacles` and `follow_line_sensors`.
 
 **22 December 2026:** Phase 2 started before the robot tests, as asked. 2.1 `follow_colour` is written and passes
-the tests with a pretend robot. Next: 2.2 `follow_line_camera`.
+the tests with a pretend robot, and so is 2.2 `follow_line_camera`. Next: 2.3 `pose_control`.
 
 ---
 
@@ -298,6 +298,12 @@ the tests with a pretend robot. Next: 2.2 `follow_line_camera`.
   - Stop while the lidar shows an obstacle closer than `stop_distance`, like Hiwonder's version.
   - Stop at a `crossing` if asked.
 - **Done when:** it follows a coloured tape line, including gentle curves.
+- *Written, and passing `tests/test_follow_line_camera.py` with a pretend robot and camera. Still to do: the test on
+  the real robot.* The camera tilts to -18 degrees (Hiwonder's `ENTER_POSE`, servo 1 at 1300) and goes back when it
+  finishes. Steering is Hiwonder's: 1.1 times the line's angle, slowing down on sharp bends. It ends with 'line lost'
+  after 2 s without the line. `stop_at_crossing` is off by default, because crossings come from straight edges
+  anywhere in the picture (floor tiles too); it stops about 0.25 m before one, the nearest floor the camera sees.
+  `stop_distance=0` follows without the lidar.
 
 ### 2.3 Routine `pose_control` (from `body_control`)
 - **File:** `robot_routines/pose_control.py`
