@@ -265,7 +265,7 @@ then `follow_nearest`, `wander`, `avoid_obstacles` and `follow_line_sensors`.
 
 **22 December 2026:** Phase 2 started before the robot tests, as asked. 2.1 `follow_colour` is written and passes
 the tests with a pretend robot, and so are 2.2 `follow_line_camera`, 2.3 `pose_control` and 2.4 `fall_alert`: all of Phase 2 is written.
-Next: test Phases 1 and 2 on the real robot, or start Phase 3 with 3.1 `hand_control`.
+Phase 3 has started: 3.1 `hand_control` is written. Next: 3.2 `mirror_expression`.
 
 ---
 
@@ -357,6 +357,10 @@ Next: test Phases 1 and 2 on the real robot, or start Phase 3 with 3.1 `hand_con
   - Arm lift: `thumbs_up` raises it and `thumbs_down` lowers it.
   - `victory` ends the routine.
 - **Done when:** someone can open and close the claw with their hand and the camera keeps the hand in view.
+- *Written, and passing `tests/test_hand_control.py` with a pretend robot and camera. Still to do: the test on the
+  real robot.* Changed from the plan: `pinch` uses `set_claw(pinch)`, so the claw copies the fingers (touching =
+  closed). A signal has to show in 3 pictures in a row, and holding it is obeyed once. The claw and lift are sent
+  without waiting, and stay where they are at the end. The claw values (0.7) are still to check.
 
 ### 3.2 Behaviour `mirror_expression` (new)
 - **File:** `robot_behaviours/mirror_expression.py`
