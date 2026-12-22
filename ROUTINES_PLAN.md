@@ -261,8 +261,10 @@ Run `tests/check_directions.py` (the robot moves) and write down the results at 
 
 **Where we are (20 December 2026):** all of Phase 1 is written and passes the tests with a pretend robot. Next: test it
 on the real robot, `guard` first (it only turns on the spot, and shows whether the lidar's left and right are correct),
-then `follow_nearest`, `wander`, `avoid_obstacles` and `follow_line_sensors`. After that, start Phase 2 with 2.1
-`follow_colour`.
+then `follow_nearest`, `wander`, `avoid_obstacles` and `follow_line_sensors`.
+
+**22 December 2026:** Phase 2 started before the robot tests, as asked. 2.1 `follow_colour` is written and passes
+the tests with a pretend robot. Next: 2.2 `follow_line_camera`.
 
 ---
 
@@ -280,6 +282,10 @@ then `follow_nearest`, `wander`, `avoid_obstacles` and `follow_line_sensors`. Af
   - If the blob is lost, stop. After 2 s, slowly rotate to search.
   - Optionally use `use_camera` to also tilt the camera, like `face_tracking`.
 - **Done when:** it follows a red ball pushed slowly around the floor.
+- *Written, and passing `tests/test_follow_colour.py` with a pretend robot and camera. Still to do: the test on the
+  real robot.* It goes by the square root of the area, which changes evenly with distance, and won't drive forward
+  while the blob is cut off at the bottom of the picture (it is nearer than it looks). It backs away only when the
+  lidar shows room behind. Gains to tune on the robot: `TURN_KP`, `DRIVE_KP`, `SEARCH_TURN`.
 
 ### 2.2 Routine `follow_line_camera` (from `app/line_following`)
 - **File:** `robot_routines/follow_line_camera.py`
