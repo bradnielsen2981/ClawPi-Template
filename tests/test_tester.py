@@ -36,9 +36,9 @@ class Folders(unittest.TestCase):
     def test_real_folders(self):
         self.assertEqual((robot_routines.ERRORS, robot_behaviours.ERRORS), ([], []))
         self.assertEqual(robot_routines.Routines.ROUTINES,
-                         ['face_tracking', 'follow_colour', 'follow_line_camera', 'follow_line_sensors', 'follow_nearest', 'guard', 'hand_control', 'move_direction_until_detection', 'move_toward_colour_detected', 'pick_up_colour', 'pose_control', 'wander'])
-        self.assertEqual(sorted(robot_behaviours.BEHAVIOURS), ['automated_search', 'avoid_obstacles', 'explore', 'fall_alert', 'mirror_expression', 'stay_within_quadrant', 'stop_on_palm'])
-        self.assertEqual(sorted(robot_behaviours.GOAL_BEHAVIOURS), ['automated_search', 'explore'])
+                         ['face_tracking', 'follow_colour', 'follow_line_camera', 'follow_line_sensors', 'follow_nearest', 'guard', 'hand_control', 'move_direction_until_detection', 'move_toward_colour_detected', 'pick_up_colour', 'place_near_person', 'pose_control', 'wander'])
+        self.assertEqual(sorted(robot_behaviours.BEHAVIOURS), ['automated_search', 'avoid_obstacles', 'deliver_colour', 'explore', 'fall_alert', 'mirror_expression', 'stay_within_quadrant', 'stop_on_palm'])
+        self.assertEqual(sorted(robot_behaviours.GOAL_BEHAVIOURS), ['automated_search', 'deliver_colour', 'explore'])
 
     def test_routine_files(self):
         folder, load = self.use(robot_routines, {
@@ -125,7 +125,7 @@ class Folders(unittest.TestCase):
 
             # Behaviours
             self.assertEqual([(b['name'], b['goal']) for b in listed['behaviours']],
-                             [('stop_on_palm', False), ('fall_alert', False), ('stay_within_quadrant', False), ('avoid_obstacles', False), ('mirror_expression', False), ('automated_search', True), ('explore', True)])
+                             [('stop_on_palm', False), ('fall_alert', False), ('stay_within_quadrant', False), ('avoid_obstacles', False), ('mirror_expression', False), ('automated_search', True), ('explore', True), ('deliver_colour', True)])
             play = lambda *chosen: client.post('/tester/play', data={'mode': 'behaviours', 'behaviours': json.dumps(chosen)})
             for wrong in ((), ({'name': 'no'},), ('x',), ({'name': 'explore', 'settings': {'distance': 'far'}},),
                           ({'name': 'stay_within_quadrant', 'settings': {'degrees': '0'}},)):

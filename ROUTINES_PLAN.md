@@ -266,8 +266,9 @@ then `follow_nearest`, `wander`, `avoid_obstacles` and `follow_line_sensors`.
 **22 December 2026:** Phase 2 started before the robot tests, as asked. 2.1 `follow_colour` is written and passes
 the tests with a pretend robot, and so are 2.2 `follow_line_camera`, 2.3 `pose_control` and 2.4 `fall_alert`: all of Phase 2 is written.
 All of Phase 3 is written too: 3.1 `hand_control`, 3.2 `mirror_expression` and 3.3 `stop_on_palm`.
-Phase 4 has started: 4.1 `pick_up_colour` is written, with Hiwonder's numbers until they are calibrated on the
-robot. Next: 4.2 `place_near_person`.
+All of Phase 4 is written too: 4.1 `pick_up_colour` and 4.2 `place_near_person`, chained by the `deliver_colour`
+goal, with Hiwonder's numbers until they are calibrated on the robot. **Every item in the plan is now written.**
+Next: the tests on the real robot, starting with `guard` and the 0.7 direction and claw checks.
 
 ---
 
@@ -425,6 +426,11 @@ robot. Next: 4.2 `place_near_person`.
   the claw out and open it when `detect_hand` sees an open palm near it.
 - **A goal behaviour** (`automated_search`, or a new one) chains them: `pick_up_colour` → `place_near_person`, which also makes it a voice
   command.
+- *Written, and passing `tests/test_place_near_person.py` with a pretend robot and person. Still to do: the test on
+  the real robot.* The new goal behaviour is `deliver_colour` (`automated_search` is left for students). Numbers are
+  Hiwonder's: camera tilt +27 degrees to find faces, turning at 0.45 rad/s, driving at 0.1 m/s, backing off 5 cm.
+  The face goes out of the top of the picture closer than about 1.2 m, so the last part is driven on the lidar
+  alone. `release='palm'` waits `palm_wait` s for an open palm held close, then puts it down instead.
 
 ---
 
