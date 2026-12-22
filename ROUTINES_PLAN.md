@@ -266,8 +266,8 @@ then `follow_nearest`, `wander`, `avoid_obstacles` and `follow_line_sensors`.
 **22 December 2026:** Phase 2 started before the robot tests, as asked. 2.1 `follow_colour` is written and passes
 the tests with a pretend robot, and so are 2.2 `follow_line_camera`, 2.3 `pose_control` and 2.4 `fall_alert`: all of Phase 2 is written.
 All of Phase 3 is written too: 3.1 `hand_control`, 3.2 `mirror_expression` and 3.3 `stop_on_palm`.
-Next: Phase 4, `pick_up_colour`. It needs the claw values and camera positions calibrated on the robot (0.7)
-first, so the robot tests should come before it.
+Phase 4 has started: 4.1 `pick_up_colour` is written, with Hiwonder's numbers until they are calibrated on the
+robot. Next: 4.2 `place_near_person`.
 
 ---
 
@@ -410,6 +410,13 @@ first, so the robot tests should come before it.
   3. Lower and open the claw, creep forward the last few centimetres, close it, and lift.
   4. Check the grip: the colour should now sit in a known spot in the picture, or retry once.
 - **Done when:** it picks up a 3 cm block placed anywhere within 1 m in front of it, 4 times out of 5.
+- *Written, and passing `tests/test_pick_up_colour.py` with a pretend robot, camera and claw. Still to do: the test
+  on the real robot, and calibrating `PICK_Y`, `AIM_X`, `GRIP_BLOCK` and `LIFT_HOLD` there.* The numbers are
+  Hiwonder's from `example/color_track_pick` (camera tilt -18, aim 40 px right of centre, grab at 365 px down,
+  gripper 1700, arm 1700). Changed from the plan, following Hiwonder: the claw is lowered and opened before the
+  approach and closes when the block reaches `PICK_Y`, with no creep forward. The grip check counts a block still
+  low in the picture as a miss, because where a held block shows hasn't been measured. Turn `avoid_obstacles`
+  off while it runs.
 
 ### 4.2 Routine `place_near_person`
 - **File:** `robot_routines/place_near_person.py`
