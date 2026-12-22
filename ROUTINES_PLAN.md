@@ -265,7 +265,7 @@ then `follow_nearest`, `wander`, `avoid_obstacles` and `follow_line_sensors`.
 
 **22 December 2026:** Phase 2 started before the robot tests, as asked. 2.1 `follow_colour` is written and passes
 the tests with a pretend robot, and so are 2.2 `follow_line_camera`, 2.3 `pose_control` and 2.4 `fall_alert`: all of Phase 2 is written.
-Phase 3 has started: 3.1 `hand_control` is written. Next: 3.2 `mirror_expression`.
+Phase 3 has started: 3.1 `hand_control` and 3.2 `mirror_expression` are written. Next: 3.3 `stop_on_palm`.
 
 ---
 
@@ -376,6 +376,10 @@ Phase 3 has started: 3.1 `hand_control` is written. Next: 3.2 `mirror_expression
 
   It doesn't move the robot. This is the place to tune `THRESHOLDS` in `detect_expression.py` against real faces.
 - **Done when:** smiling at the robot makes it smile back within half a second.
+- *Written, and passing `tests/test_mirror_expression.py` with a pretend robot and camera (it smiles back in about
+  0.2 s there). Still to do: the test on the real robot, and tuning `THRESHOLDS`: play it with `log_scores=True`
+  and read the smile, blink and pucker scores in `logs/robot.log`.* A wink counts before a smile made at the same
+  time. A held expression is shown once, and again only after the person has stopped making it.
 
 ### 3.3 Behaviour `stop_on_palm` (new, a safety feature)
 - **File:** `robot_behaviours/stop_on_palm.py`
