@@ -265,7 +265,9 @@ then `follow_nearest`, `wander`, `avoid_obstacles` and `follow_line_sensors`.
 
 **22 December 2026:** Phase 2 started before the robot tests, as asked. 2.1 `follow_colour` is written and passes
 the tests with a pretend robot, and so are 2.2 `follow_line_camera`, 2.3 `pose_control` and 2.4 `fall_alert`: all of Phase 2 is written.
-Phase 3 has started: 3.1 `hand_control` and 3.2 `mirror_expression` are written. Next: 3.3 `stop_on_palm`.
+All of Phase 3 is written too: 3.1 `hand_control`, 3.2 `mirror_expression` and 3.3 `stop_on_palm`.
+Next: Phase 4, `pick_up_colour`. It needs the claw values and camera positions calibrated on the robot (0.7)
+first, so the robot tests should come before it.
 
 ---
 
@@ -387,6 +389,10 @@ Phase 3 has started: 3.1 `hand_control` and 3.2 `mirror_expression` are written.
 - **Logic:** `uses_wheels = False`. An `open_palm` held for 0.5 s stops everything, the same as the
   dashboard's Stop. Low cost if `detect_hand` is already on for another reason.
 - **Done when:** holding up a palm stops `wander` or `follow_colour`.
+- *Written, and passing `tests/test_stop_on_palm.py` with a pretend robot and camera, including stopping a `wander`
+  that joined the playing behaviours. Still to do: the test on the real robot.* To protect a routine, play
+  `stop_on_palm` first and then start the routine, so it joins in. Any hand counts, not only the nearest. It beeps
+  once and calls `stop_task()`.
 
 ---
 
