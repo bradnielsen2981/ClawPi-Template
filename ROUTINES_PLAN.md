@@ -264,7 +264,7 @@ on the real robot, `guard` first (it only turns on the spot, and shows whether t
 then `follow_nearest`, `wander`, `avoid_obstacles` and `follow_line_sensors`.
 
 **22 December 2026:** Phase 2 started before the robot tests, as asked. 2.1 `follow_colour` is written and passes
-the tests with a pretend robot, and so is 2.2 `follow_line_camera`. Next: 2.3 `pose_control`.
+the tests with a pretend robot, and so are 2.2 `follow_line_camera` and 2.3 `pose_control`. Next: 2.4 `fall_alert`.
 
 ---
 
@@ -321,6 +321,11 @@ the tests with a pretend robot, and so is 2.2 `follow_line_camera`. Next: 2.3 `p
 
   Hiwonder's version slides at ±0.3 m/s sideways and 0.3 m/s forward and back.
 - **Done when:** someone 2 m away can drive the robot with arm signals.
+- *Written, and passing `tests/test_pose_control.py` with a pretend robot and camera. Still to do: the test on the
+  real robot.* It reads the nearest person's own gestures, not the sticky top-level list, so it stops within 0.5 s of
+  an arm coming down. A signal has to show in 2 pictures in a row before it moves. With the lidar running it won't
+  move toward anything closer than 0.35 m (the person included). Which way the sideways moves go is still to check
+  (0.7).
 
 ### 2.4 Behaviour `fall_alert` (from `fall_down_detect`)
 - **File:** `robot_behaviours/fall_alert.py`
