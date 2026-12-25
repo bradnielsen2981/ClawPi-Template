@@ -36,13 +36,13 @@
 
         {% include "parts/camera_card.html" %}
 
-        {# Play, pause and resume the routines in the robot_routines folder #}
-        {% include "parts/tester_card.html" %}
-
         <div id="robot_buttons" class="d-flex flex-column gap-4">
 
             {% include "parts/robot_controls.html" %}
         </div>
+
+        {# Play, pause and resume the routines in the robot_routines folder #}
+        {% include "parts/tester_card.html" %}
 
         {# Listening, the voice, the mic and the transcript (its settings are on the Configure Robot page) #}
         {% include "parts/voice_card.html" %}
