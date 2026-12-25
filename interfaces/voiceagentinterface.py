@@ -18,8 +18,13 @@
 # without the internet:
 #   Speech to text: Moonshine small (offline, default) | Moonshine tiny | OpenAI Whisper (key)  -> backup: Vosk
 #   Understanding:  simple commands ("turn left", "stop") are done straight away by the keyword matcher;
-#                   everything else goes to the chosen language model with tools: OpenRouter (free models, key) |
+#                   everything else goes to the chosen language model, which answers with a plan (what to say, a
+#                   face to show and the commands to do one after another): OpenRouter (free models, key) |
 #                   OpenAI (key) | Ollama (on the robot)                                       -> backup: keywords
+#                   What it is told is in prompts/voice_agent.md, with the camera detections and what the robot
+#                   is doing, so it can answer "what can you see?" straight away.
+#                   A newer command replaces an older one still waiting for the language model, and a newer
+#                   action also cuts short the older command's steps (a question doesn't).
 #   Text to speech: Piper (offline, default) | OpenAI voice (key)    -> espeak-ng (offline) -> printed text
 #   "Stop" is listened for all the time (with Vosk) while listening is on, and stops the robot while it is busy,
 #   without "Hello Hiwonder" first.
@@ -34,7 +39,7 @@
 #   ...
 #   VOICE.stop()
 
-import os, sys, re, io, json, time, math, wave, queue, base64, signal, shutil, inspect, logging, threading, subprocess, tempfile
+import os, sys, re, io, json, contextlib, time, math, wave, queue, base64, signal, shutil, inspect, logging, threading, subprocess, tempfile
 from collections import deque
 from datetime import datetime
 
@@ -139,14 +144,61 @@ STOP_DECOYS = ['what', 'can', 'you', 'see', 'move', 'forward', 'turn', 'left', '
 ESPEAK_VOICE = 'en-gb'
 
 ROBOT_NAME = 'Wally'
-SYSTEM_PROMPT = """You are {name}, a small friendly robot (a Hiwonder ClawPi) with mecanum wheels, a camera on a
-pan/tilt head and a claw on a lifting arm. People talk to you through your microphone and hear your replies from
-a speaker, so answer in one or two short, plain sentences with no lists, markdown or emoji.
-When the user asks you to do something, call the matching tool, then say briefly what you did.
-Only call tools for things the user actually asked for. If a request is unsafe or you have no tool for it, say so.
-Positive turn angles are to the left (anticlockwise), negative to the right.
-Tasks and routines (like automated search or face tracking) keep running after you start them; the stop tool ends them.
-Use the status tool when asked what you are doing."""
+# What the language models are told is in these files, so it is easy to read and change (see prompts/README.md)
+PROMPTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'prompts')
+VOICE_PROMPT = 'voice_agent.md'                        # every command that goes to the language model
+DESCRIBE_PICTURE_PROMPT = 'describe_view_picture.md'   # describe_view with the camera picture (GPT vision)
+DESCRIBE_DETECTIONS_PROMPT = 'describe_view_detections.md'  # describe_view with only the detection data
+MAX_PLAN_STEPS = 10            # The most steps the language model's plan may have
+
+# Commands that only find something out or change the face. A plan made only of these doesn't interrupt the robot:
+# asking "what's your battery?" while it drives lets it carry on. Any other command is an action, and an action
+# cuts short the steps of an older command that are still going (see process_text).
+INFO_COMMANDS = {'status', 'battery', 'tell_time', 'greet', 'describe_view', 'show_emotion'}
+# The ones whose answer is said after the language model's reply (it can't know the answer when it plans)
+ANSWER_COMMANDS = {'status', 'battery', 'tell_time', 'describe_view'}
+
+def load_prompt(file, **values):
+    """
+    Reads a prompt from the prompts folder and fills in its {words}, e.g. load_prompt('voice_agent.md', name='Wally').
+    It is read again every time, so a change to the file works straight away. Other curly brackets (like the JSON
+    example in voice_agent.md) are left alone.
+    """
+    with open(os.path.join(PROMPTS_DIR, file), encoding='utf-8') as f:
+        text = f.read()
+    for key, value in values.items():
+        text = text.replace('{' + key + '}', str(value))
+    return text.strip()
+
+def parse_plan(text):
+    """
+    The language model's answer as a plan: {'reply': str, 'emotion': str or None, 'steps': [(command, arguments)]}.
+    The JSON may be wrapped in thinking tags or a ```json block. Raises ValueError if there is no JSON object in it.
+    """
+    text = re.sub(r'<think>.*?</think>', '', text or '', flags=re.DOTALL)
+    start, end = text.find('{'), text.rfind('}')
+    if start < 0 or end < start:
+        raise ValueError("the answer has no JSON plan in it")
+    try:
+        data = json.loads(text[start:end + 1])
+    except json.JSONDecodeError as e:
+        raise ValueError(f"the plan isn't valid JSON: {e}")
+    if not isinstance(data, dict):
+        raise ValueError("the plan isn't a JSON object")
+    steps = []
+    for step in data.get('steps') or []:
+        if isinstance(step, str):
+            step = {'command': step}
+        if not isinstance(step, dict):
+            continue
+        name = step.get('command') or step.get('name')
+        arguments = step.get('arguments') or step.get('args') or {}
+        if isinstance(name, str) and name:
+            steps.append((name, arguments if isinstance(arguments, dict) else {}))
+    emotion = data.get('emotion')
+    return {'reply': clean_reply(str(data.get('reply') or '')),
+            'emotion': emotion if isinstance(emotion, str) and emotion.lower() not in ('', 'none', 'null') else None,
+            'steps': steps[:MAX_PLAN_STEPS]}
 
 NUMBER_WORDS = {'a': 1, 'an': 1, 'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7,
                 'eight': 8, 'nine': 9, 'ten': 10, 'half': 0.5, 'twenty': 20, 'thirty': 30, 'forty': 40,
@@ -575,15 +627,13 @@ class VoiceAgentInterface():
         self._serial = None
         self._wake_watching = False       # See start_wake_word_watch()
         self._wake_watch_thread = None
-        self._brain_lock = threading.Lock()
-        self._brain_waiting = 0   # commands waiting for _brain_lock (logged in the timing lines)
-        self._llm_seconds = []    # how long each language model call took for the current command
-        self._asked_override = 0  # the robot's override_count when the current command was asked
+        self._action_lock = threading.Lock()  # held while a command's actions are carried out, one command at a time
         self.recording = False    # True while somebody is being recorded (the Hear part of the progress bar)
         self.progress = None      # Where the newest command has got to (see _begin_progress)
-        self._working = None      # The progress of the command holding _brain_lock
         self._doing_steps = False # True while a command with several steps is being carried out (see _run_steps)
-        self._command_number = 0  # goes up with every command: only the newest is worked on (see process_text)
+        self._acting = False      # True while a command's actions are being carried out
+        self._command_number = 0  # goes up with every command: only the newest is planned (see process_text)
+        self._action_number = 0   # goes up with every command that acts: only the newest one's steps carry on
         self._number_lock = threading.Lock()
         self._conversation = deque(maxlen=12)  # Recent chat turns, so follow-up questions make sense
 
@@ -810,10 +860,15 @@ class VoiceAgentInterface():
             return {'ok': False, 'message': f"No API key saved for {LLM_PROVIDERS[provider]['name']}."}
         start = time.time()
         try:
-            response = client.chat.completions.create(model=model, max_tokens=60, temperature=0.3, messages=[
-                {'role': 'system', 'content': SYSTEM_PROMPT.format(name=self.name)},
-                {'role': 'user', 'content': 'Say hello and tell me your name in one short sentence.'}])
-            reply = clean_reply(response.choices[0].message.content)
+            response = client.chat.completions.create(model=model, temperature=0.3, messages=[
+                {'role': 'system', 'content': self._voice_prompt()},
+                {'role': 'user', 'content': 'Say hello and tell me your name in one short sentence.'}],
+                **self._json_format())
+            content = response.choices[0].message.content
+            try:
+                reply = parse_plan(content)['reply']
+            except ValueError: # it answered, but not with a plan: still worth knowing
+                reply = f"(not a JSON plan) {clean_reply(content)}"
             return {'ok': True, 'message': reply or '(empty reply)', 'model': response.model,
                     'seconds': round(time.time() - start, 1)}
         except Exception as e:
@@ -1794,8 +1849,14 @@ class VoiceAgentInterface():
         Returns:
             str: The reply.
 
-        Only the newest command is worked on: a command that arrives while an older one is still waiting for the
-        language model (or queued behind it) makes the older one give up straight away.
+        It goes in two parts:
+          1. Plan: simple commands are planned by the keyword matcher straight away. Anything else goes to the
+             language model, which answers with a plan: what to say, a face to show and the steps to do in order
+             (see _ask_for_plan and prompts/voice_agent.md). Without a language model the keywords are the backup.
+          2. Act: the face is shown, the reply said, and the steps done one after another (see _carry_out).
+        A newer command makes one that is still being planned give up straight away. If the newer one turns out to
+        be an action, it also cuts short the older one's steps. A plan that only asks something (INFO_COMMANDS,
+        e.g. "what's your battery?") lets them carry on.
         """
         with self._number_lock:
             self._command_number += 1
@@ -1815,60 +1876,121 @@ class VoiceAgentInterface():
             self._say_reply(reply, speak, progress)
             return reply
 
-        # Timing, logged as "timing:" lines in logs/voice.log, to see whether commands queue up behind the LLM
+        # Timing, logged as "timing:" lines in logs/voice.log, to see where the time goes
         asked = time.monotonic()
-        since = self._override_count()  # a person taking over after this drops the command
-        self._brain_waiting += 1
-        self._set_stage(progress, 'waiting', "Waiting for the last command to finish")
-        with self._brain_lock:
-            self._brain_waiting -= 1
-            self._working = progress
-            self._asked_override = since
-            self._llm_seconds = []
-            waited = time.monotonic() - asked
-            actions = []
-            reply = None
-            skipped = False
-            if self._overridden():  # the dashboard took over while this command was queued
-                quick = []
-                reply = "I've dropped that, because you took over."
-            elif number != self._command_number:  # a newer command arrived while this one was queued
-                quick, skipped = [], True
-                reply = "Skipped, because a newer command arrived."
-            elif quick:  # simple commands: do them straight away, without waiting for a language model
-                reply = self._run_steps(quick, actions, number)
-                self._conversation.extend([{'role': 'user', 'content': text}, {'role': 'assistant', 'content': reply}])
-            client, model = (None, None) if quick or reply else self._chat_client()
+        since = self._override_count()  # a person taking over after this drops the command's actions
+        llm_seconds = []
+        plan, path = None, 'quick keyword'
+        if quick:  # simple commands: done straight away, without waiting for a language model
+            plan = {'reply': '', 'emotion': None, 'steps': quick}
+        else:
+            client, model = self._chat_client()
+            path = 'LLM' if client else 'keyword'
             if client:
                 try:
-                    reply = self._llm_reply(client, model, text, actions, number)
+                    plan = self._ask_for_plan(client, model, text, number, progress, llm_seconds)
                 except Superseded:
-                    skipped = True
-                    reply = "Skipped, because a newer command arrived."
+                    path = 'skipped'
                 except Exception as e:
                     self._fail_stage(progress, 'language_model')
-                    if actions:  # it failed after acting: keywords would do part of the command a second time
-                        self.logger.warning(f"language model failed after {len(actions)} action(s): {e}")
-                        if not self._overridden():
-                            reply = ' '.join(str(action['result']) for action in actions)
-                            self._conversation.extend([{'role': 'user', 'content': text},
-                                                       {'role': 'assistant', 'content': reply}])
-                    else:
-                        self.logger.warning(f"language model failed, using keyword commands: {e}")
-            if reply is None:
-                reply = "I've stopped, because you took over." if self._overridden() else \
-                    self._keyword_reply(text, actions)
-            self.last_reply = reply
-            self.history.append({'time': datetime.now().strftime('%H:%M:%S'), 'heard': text,
-                                 'reply': reply, 'actions': actions})
-            self.logger.info(f"reply: {reply}  actions: {actions}")
-            llm = ', '.join(f"{s:.1f}" for s in self._llm_seconds) or 'none'
-            self.logger.info(f"timing: waited {waited:.1f}s for an earlier command ({self._brain_waiting} still waiting), "
-                             f"{'skipped' if skipped else 'quick keyword' if quick else 'LLM' if self._llm_seconds else 'keyword fallback'} path, "
-                             f"LLM calls [{llm}] s, "
-                             f"total {time.monotonic() - asked:.1f}s for {text[:40]!r}")
-        self._say_reply(reply, speak and not skipped, progress)  # a skipped command says nothing: the newer one answers
+                    self.logger.warning(f"language model failed, using keyword commands: {e}")
+                    path = 'keyword fallback'
+            if plan is None and path != 'skipped':
+                plan = self._keyword_plan(text)
+        if path != 'skipped' and number != self._command_number:
+            path = 'skipped'  # a newer command arrived while this one was being planned
+        if path == 'skipped':
+            reply = "Skipped, because a newer command arrived."
+            self.history.append({'time': datetime.now().strftime('%H:%M:%S'), 'heard': text, 'reply': reply,
+                                 'actions': []})
+            self.logger.info(f"timing: skipped after {time.monotonic() - asked:.1f}s, LLM calls "
+                             f"[{', '.join(f'{s:.1f}' for s in llm_seconds) or 'none'}] s for {text[:40]!r}")
+            self._say_reply(reply, False, progress)  # says nothing: the newer command answers
+            return reply
+        return self._carry_out(text, plan, path, since, speak, progress, asked, llm_seconds)
+
+    def _carry_out(self, text, plan, path, since, speak, progress, asked, llm_seconds):
+        """The second part of process_text: shows the plan's face, says its reply and does its steps."""
+        steps = plan['steps']
+        acting = any(name not in INFO_COMMANDS for name, _ in steps)
+        if acting and self._override_count() != since:  # a person took over while it was being planned
+            plan = {'reply': "I've dropped that, because you took over.", 'emotion': None, 'steps': []}
+            steps, acting = [], False
+        mine = None  # this command's action number, if it acts
+        if acting:
+            with self._number_lock:
+                self._action_number += 1
+                mine = self._action_number
+            if self._acting:  # an older command is still doing its steps: cut it short
+                self._interrupt_older()
+        planned = time.monotonic()
+        actions, results, note = [], [], None
+        with (self._action_lock if acting else contextlib.nullcontext()):
+            waited = time.monotonic() - planned
+            superseded = mine is not None and mine != self._action_number  # an even newer action came meanwhile
+            if not superseded:
+                if acting:
+                    self._acting = True
+                try:
+                    emotion = plan.get('emotion')
+                    if emotion and self.robot is not None and 'show_emotion' in self.commands:
+                        result = str(self.run_command('show_emotion', emotion=emotion))
+                        actions.append({'command': 'show_emotion', 'arguments': {'emotion': emotion},
+                                        'result': result})
+                    if plan['reply'] and steps and speak:
+                        self.say(plan['reply'])  # said while the steps start, so the robot says what it's about to do
+                    results, note = self._run_steps(steps, actions, mine, since, progress)
+                finally:
+                    if acting:
+                        self._acting = False
+            superseded = mine is not None and mine != self._action_number
+
+        # What to say afterwards. The keyword matcher has no reply of its own, so it says what each step did; the
+        # language model's reply has been said already, so only what the steps found out or what went wrong is added.
+        if plan['reply']:
+            after = [result for name, result in results
+                     if name in ANSWER_COMMANDS or result.startswith(self.STEP_FAILED)]
+        else:
+            after = [result for name, result in results]
+        after = ' '.join(after + ([note] if note else []))
+        reply = ' '.join(part for part in (plan['reply'], after) if part) or \
+            ("Okay." if actions else "Sorry, I didn't understand that.")
+        self.last_reply = reply
+        self._conversation.extend([{'role': 'user', 'content': text},
+                                   {'role': 'assistant', 'content': json.dumps(
+                                       {'reply': reply, 'emotion': plan.get('emotion'),
+                                        'steps': [{'command': name, 'arguments': arguments}
+                                                  for name, arguments in steps]})}])
+        self.history.append({'time': datetime.now().strftime('%H:%M:%S'), 'heard': text,
+                             'reply': reply, 'actions': actions})
+        self.logger.info(f"reply: {reply}  actions: {actions}")
+        self.logger.info(f"timing: {path} path, LLM calls [{', '.join(f'{s:.1f}' for s in llm_seconds) or 'none'}] s, "
+                         f"waited {waited:.1f}s for an older command's actions, "
+                         f"{'cut short by a newer command, ' if superseded else ''}"
+                         f"total {time.monotonic() - asked:.1f}s for {text[:40]!r}")
+        if superseded:  # says nothing: the newer command answers
+            self._say_reply(reply, False, progress)
+        elif plan['reply'] and steps and speak:
+            self._say_reply(after, speak, progress)  # the reply itself was said before the steps
+        else:
+            self._say_reply(reply, speak, progress)
         return reply
+
+    def _interrupt_older(self):
+        """
+        A newer spoken action is starting while an older command is still doing its steps: cuts short the step it
+        is doing (a spoken move or turn). Its other steps are left out too, as _run_steps sees the newer action
+        number. It isn't a person taking over (override_voice): a task or routine started by voice is only stopped if
+        the newer action needs the robot (see _take_over).
+        """
+        robot = self.robot
+        if robot is None:
+            return
+        self.logger.info("a newer action arrived: cutting short the older command's steps")
+        if hasattr(robot, 'interrupt_spoken'):
+            robot.interrupt_spoken()
+        elif hasattr(robot, 'stop'):
+            robot.stop()
 
     def _say_reply(self, reply, speak, progress):
         """The last stage: says the reply (if the voice is on), then marks the command as done."""
@@ -1876,57 +1998,140 @@ class VoiceAgentInterface():
             self._set_stage(progress, 'text_to_speech', "Saying the reply")
             self.say(reply, progress=progress)
         else:
-            if speak:
+            if speak and reply:
                 self.say(reply)  # the voice is off: only printed and logged
             self._set_stage(progress, 'done', self._done_detail(progress))
 
     def _done_detail(self, progress):
         return "Done, but the language model didn't answer" if progress and 'language_model' in progress['failed'] else "Done"
 
-    def _llm_reply(self, client, model, text, actions, number=None):
+    #-------------------------------------------
+    # The language model's plan
+    def _ask_for_plan(self, client, model, text, number, progress, llm_seconds):
         """
-        Hiwonder's agent_process + llm_control loop: the model picks tools, we run them, it answers.
-        Raises Superseded if a newer command arrives (number is this command's number, see process_text).
+        Asks the language model what to do, in one request. It is told prompts/voice_agent.md, with the commands,
+        what the robot is doing and what its camera detectors can see filled in, then the recent conversation.
+
+        Returns:
+            dict: {'reply', 'emotion', 'steps': [(command, arguments)]} (see parse_plan).
+        Raises Superseded if a newer command arrives while it waits (number is this command's number).
         """
-        tools = [{'type': 'function', 'function': {'name': name, 'description': c['description'],
-                                                   'parameters': c['parameters']}}
-                 for name, c in self.commands.items()]
-        messages = [{'role': 'system', 'content': SYSTEM_PROMPT.format(name=self.name)}]
+        messages = [{'role': 'system', 'content': self._voice_prompt()}]
         messages += list(self._conversation)
         messages.append({'role': 'user', 'content': text})
         limit = client.timeout if isinstance(client.timeout, (int, float)) else self.llm_timeout
-        for _ in range(5):  # A few rounds of tool calls at most
-            started = time.monotonic()
-            self._set_stage(self._working, 'language_model',
-                            "Writing a reply" if actions else "Working out what you want", limit)
-            try:
-                response = self._ask_llm(client, number, model=model, messages=messages, tools=tools, temperature=0.3)
-            finally:
-                self._llm_seconds.append(time.monotonic() - started)
-            message = response.choices[0].message
-            if not message.tool_calls:
-                reply = clean_reply(message.content)
-                self._conversation.extend([{'role': 'user', 'content': text},
-                                           {'role': 'assistant', 'content': reply}])
-                return reply or "Done."
-            messages.append({'role': 'assistant', 'content': message.content or '',
-                             'tool_calls': [t.model_dump() for t in message.tool_calls]})
-            for call in message.tool_calls:
-                if number is not None and number != self._command_number:  # a newer command arrived: don't act
-                    self.logger.info(f"dropped {call.function.name}: a newer command arrived")
-                    raise Superseded()
-                if self._overridden():  # the dashboard (or "stop") took over while the model was thinking
-                    self.logger.info(f"dropped {call.function.name}: a person took over")
-                    return "I've stopped, because you took over."
-                try:
-                    arguments = json.loads(call.function.arguments or '{}')
-                except json.JSONDecodeError:
-                    arguments = {}
-                self._set_stage(self._working, 'action', f"Doing: {call.function.name.replace('_', ' ')}")
-                result = self.run_command(call.function.name, **arguments)
-                actions.append({'command': call.function.name, 'arguments': arguments, 'result': result})
-                messages.append({'role': 'tool', 'tool_call_id': call.id, 'content': str(result)})
-        return "Sorry, that was too complicated for me."
+        self._set_stage(progress, 'language_model', "Working out what you want", limit)
+        started = time.monotonic()
+        try:
+            response = self._ask_llm(client, number, model=model, messages=messages, temperature=0.3,
+                                     **self._json_format())
+        finally:
+            llm_seconds.append(time.monotonic() - started)
+        content = response.choices[0].message.content
+        try:
+            plan = parse_plan(content)
+        except ValueError as e:  # small models sometimes answer in plain words: use the keywords instead
+            self.logger.warning(f"the language model didn't answer with a plan ({e}): {str(content)[:200]!r}")
+            self._fail_stage(progress, 'language_model')
+            plan = self._keyword_plan(text)
+            if not plan['steps'] and clean_reply(content):
+                plan['reply'] = clean_reply(content)
+            return plan
+        if plan['emotion'] not in self._emotions():
+            plan['emotion'] = None
+        plan['steps'] = [(name, self._known_arguments(name, arguments)) for name, arguments in plan['steps']]
+        self.logger.info(f"plan: {plan}")
+        return plan
+
+    def _keyword_plan(self, text):
+        """The offline backup: a plan from the keyword matcher (see _match_keywords)."""
+        steps = self._match_keywords(normalise_command(text))
+        return {'reply': '' if steps else "Sorry, I don't know how to do that yet.", 'emotion': None, 'steps': steps}
+
+    def _json_format(self):
+        """Asks for a JSON answer where the service is known to support it (OpenAI and Ollama)."""
+        if self.settings.get('provider') in ('openai', 'ollama'):
+            return {'response_format': {'type': 'json_object'}}
+        return {}
+
+    def _known_arguments(self, name, arguments):
+        """Only the settings the command has, so a made-up one doesn't make it fail."""
+        command = self.commands.get(name)
+        if command is None:
+            return arguments
+        known = command['parameters'].get('properties', {})
+        return {key: value for key, value in arguments.items() if key in known}
+
+    def _emotions(self):
+        """The faces show_emotion can show, e.g. ['happy', 'sad', ...]."""
+        command = self.commands.get('show_emotion')
+        if command is None:
+            return []
+        return list(command['parameters'].get('properties', {}).get('emotion', {}).get('enum', []))
+
+    def _voice_prompt(self):
+        """prompts/voice_agent.md with its {words} filled in."""
+        return load_prompt(VOICE_PROMPT, name=self.name, emotions=', '.join(self._emotions()) or 'none',
+                           commands=self._describe_commands(), time=datetime.now().strftime('%-I:%M %p'),
+                           status=self._status_context(), camera=self._camera_context())
+
+    def _describe_commands(self):
+        """
+        One line per command for the prompt: "- turn(degrees: number): Turn on the spot. ...". show_emotion is
+        left out (the plan has its own emotion), and so is describe_view without an OpenAI key: then it could
+        only use the detections, which are in the prompt already.
+        """
+        lines = []
+        for name, command in self.commands.items():
+            if name == 'show_emotion' or (name == 'describe_view' and not self.api_key):
+                continue
+            settings = []
+            for key, schema in command['parameters'].get('properties', {}).items():
+                kind = '|'.join(str(choice) for choice in schema['enum']) if schema.get('enum') else \
+                    schema.get('type', 'any')
+                if schema.get('type') == 'array':
+                    kind = f"list of {schema.get('items', {}).get('type', 'any')}"
+                setting = f"{key}: {kind}"
+                if schema.get('description'):
+                    setting += f" ({schema['description']})"
+                settings.append(setting)
+            lines.append(f"- {name}({', '.join(settings)}): {command['description']}")
+        return '\n'.join(lines)
+
+    def _status_context(self):
+        """What the robot is doing, for the prompt."""
+        if self.robot is None:
+            return "No robot is connected, so you can talk but not move."
+        try:
+            return self._cmd_status()
+        except Exception as e:
+            return f"What you are doing couldn't be read ({e})."
+
+    def _camera_context(self):
+        """
+        What the camera detectors that are on can see right now, for a language model: cleaned-up JSON for the
+        bigger online models (OpenRouter and OpenAI), plain sentences for the small models Ollama runs on the Pi.
+        """
+        camera = getattr(self.robot, 'CAMERA', None)
+        if camera is None:
+            return "Your camera isn't running, so you can't see anything."
+        try:
+            detectors = camera.get_detectors()
+            detections = camera.get_detection_data()
+            frame = camera.get_rgb_frame()
+        except Exception as e:
+            self.logger.warning(f"couldn't read the camera detections: {e}")
+            return "Your camera detectors couldn't be read."
+        if not detectors:
+            return "None of your camera detectors are on, so you can't tell what is in front of you."
+        height, width = frame.shape[:2] if frame is not None else (480, 640)
+        if self.settings.get('provider') in ('openrouter', 'openai'):
+            data = json.dumps(clean_detections(detectors, detections, width, height), separators=(',', ':'))
+            return ("Your camera detectors' latest results (JSON). 'position' is where it is in the picture, "
+                    "'box_percent' how much of the picture it covers (bigger is usually closer), 'distance' is in "
+                    "mm, 'found' false means nothing was found:\n" + data)
+        seen = describe_detections(detectors, detections, width)
+        return "Your camera detectors report: " + (" ".join(seen) if seen else "nothing.")
 
     def _ask_llm(self, client, number, **request):
         """
@@ -1957,36 +2162,39 @@ class VoiceAgentInterface():
         return result['response']
 
     # How a step's result starts when it couldn't be done (see _take_over and run_command)
-    STEP_FAILED = ('Sorry,', "You're driving me", INTERRUPTED)
+    STEP_FAILED = ('Sorry,', "You're driving me", INTERRUPTED, "I don't have a command")
 
-    def _run_steps(self, steps, actions, number):
+    def _run_steps(self, steps, actions, mine, since, progress):
         """
-        Carries out commands one after another, adding each to actions. The rest are dropped if a person takes over,
-        a newer command arrives or a step can't be done.
+        Carries out commands one after another, adding each to actions. If the command acts (mine is its action
+        number), the rest are left out when a person takes over or a newer action arrives. They are also left out
+        when a step can't be done.
 
         Returns:
-            str: What was done.
+            tuple: ([(command, result), ...], a note about the steps left out or None)
         """
-        results = []
-        self._doing_steps = len(steps) > 1
+        results, note = [], None
+        self._doing_steps = mine is not None and len(steps) > 1
         try:
             for n, (name, arguments) in enumerate(steps, 1):
-                if results and self._overridden():
-                    results.append("I've stopped, because you took over.")
+                if mine is not None and self._override_count() != since:
+                    note = "I've stopped, because you took over."
                     break
-                if results and number != self._command_number:
-                    results.append("I left out the rest, because a newer command arrived.")
+                if mine is not None and mine != self._action_number:
+                    if results:
+                        note = "I left out the rest, because a newer command arrived."
                     break
-                self._set_stage(self._working, 'action', f"Doing: {name.replace('_', ' ')}" +
+                self._set_stage(progress, 'action', f"Doing: {name.replace('_', ' ')}" +
                                 (f" (step {n} of {len(steps)})" if len(steps) > 1 else ''))
                 result = str(self.run_command(name, **arguments))
                 actions.append({'command': name, 'arguments': arguments, 'result': result})
-                results.append(result)
+                results.append((name, result))
                 if result.startswith(self.STEP_FAILED):
                     break
         finally:
-            self._doing_steps = False
-        return ' '.join(results)
+            if mine is not None:
+                self._doing_steps = False
+        return results, note
 
     def _quick_command(self, text):
         """
@@ -2019,19 +2227,6 @@ class VoiceAgentInterface():
         if any(name in ('greet', 'describe_view') for name, _ in matches):
             return []  # better answered by the language model
         return matches
-
-    def _keyword_reply(self, text, actions):
-        """The offline backup: recognises simple commands by their words (see _match_keywords)."""
-        matches = self._match_keywords(normalise_command(text))
-        if not matches:
-            return "Sorry, I don't know how to do that yet."
-        results = []
-        for name, arguments in matches:
-            self._set_stage(self._working, 'action', f"Doing: {name.replace('_', ' ')}")
-            result = self.run_command(name, **arguments)
-            actions.append({'command': name, 'arguments': arguments, 'result': result})
-            results.append(str(result))
-        return ' '.join(results)
 
     def _match_keywords(self, text):
         """
@@ -2247,10 +2442,6 @@ class VoiceAgentInterface():
 
     def _override_count(self):
         return getattr(self.robot, 'override_count', 0)
-
-    def _overridden(self):
-        """True if a person took over (dashboard button or Stop, or "stop") since the current command was asked."""
-        return self._override_count() != self._asked_override
 
     def _take_over(self, wheels=False):
         """
@@ -2500,8 +2691,7 @@ class VoiceAgentInterface():
                 import cv2
                 ok, jpeg = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
                 image = 'data:image/jpeg;base64,' + base64.b64encode(jpeg.tobytes()).decode()
-                messages = [{'role': 'system', 'content': "You are a robot's eyes. Answer in one or two short spoken "
-                             "sentences. Detector results may help (distances especially) but trust the picture."},
+                messages = [{'role': 'system', 'content': load_prompt(DESCRIBE_PICTURE_PROMPT)},
                             {'role': 'user', 'content': [{'type': 'text', 'text': f"{question}\n\n({context})"},
                                                          {'type': 'image_url', 'image_url': {'url': image}}]}]
                 response = openai.chat.completions.create(model=VISION_MODEL, max_tokens=120, messages=messages)
@@ -2511,24 +2701,11 @@ class VoiceAgentInterface():
             except Exception as e:
                 self.logger.warning(f"GPT vision failed, using the detection data instead: {e}")
 
-        # 2. The chosen language model, with the detection data: cleaned-up JSON for OpenRouter's bigger models,
-        #    plain sentences for the small models Ollama runs on the Pi
+        # 2. The chosen language model, with the detection data (see _camera_context)
         client, model = self._chat_client()
         if client is not None:
-            if self.settings.get('provider') == 'openrouter' and detectors:
-                data = json.dumps(clean_detections(detectors, detections, width, height), separators=(',', ':'))
-                context = ("My camera detectors' latest results (JSON). 'position' is where it is in the picture, "
-                           "'box_percent' how much of the picture it covers (bigger is usually closer), 'distance' "
-                           "is in mm, 'found' false means nothing was found:\n" + data)
-            messages = [{'role': 'system', 'content':
-                         "You are a small robot answering a question about what your camera sees. You can't see the "
-                         "picture itself, only what your camera detectors report, given below. Positions are in the "
-                         "picture (left, centre, right). Answer only from that data in one or two short spoken "
-                         "sentences, without numbers like scores, pixels or percentages. Give distances in "
-                         "centimetres or metres. Don't make up anything that isn't in it. "
-                         "If nothing was found, say so; if no detectors are on, say you'd need one turned on, "
-                         "such as object detection."},
-                        {'role': 'user', 'content': f"{context}\n\nQuestion: {question}"}]
+            messages = [{'role': 'system', 'content': load_prompt(DESCRIBE_DETECTIONS_PROMPT)},
+                        {'role': 'user', 'content': f"{self._camera_context()}\n\nQuestion: {question}"}]
             try:
                 for _ in range(2):  # OpenRouter's free router sometimes picks a model that sends back nothing
                     response = client.chat.completions.create(model=model, max_tokens=120, messages=messages)

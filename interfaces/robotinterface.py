@@ -17,7 +17,7 @@
 import time, sys, os, math, logging, threading
 
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) # the project folder, for robot_behaviours/
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) # the project folder, for robot_behaviours/ and behaviourmanager.py
 
 from clawpiinterface import (ClawPi, SERVO_LIMITS, CAMERA_PAN_SERVO_ID, CAMERA_TILT_SERVO_ID, CAMERA_PAN_TRIM,
                              CAMERA_TILT_TRIM, CAMERA_ANGLE_LIMIT, CAMERA_TILT_DOWN_LIMIT, CLAW_GRIP_SERVO_ID, CLAW_LIFT_SERVO_ID, CLAW_OPEN, CLAW_CLOSED,
@@ -775,6 +775,14 @@ class RobotInterface(ClawPi):
         spoken move or turn that is running.
         """
         self.override_count += 1
+        self.interrupt_spoken(stop_wheels)
+
+    def interrupt_spoken(self, stop_wheels=True):
+        """
+        Cuts short the spoken action that is running (a move, turn, claw...), e.g. because a newer spoken command
+        has arrived. Unlike override_voice, the voice agent doesn't drop its other commands. stop_wheels also stops
+        a spoken move or turn that isn't being played as a behaviour.
+        """
         manager = self._manager
         if manager is not None:
             manager.drop_spoken()

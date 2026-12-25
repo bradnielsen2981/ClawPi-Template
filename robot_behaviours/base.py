@@ -14,7 +14,7 @@
 #   A background behaviour, e.g. stay_within_quadrant, has a wants_control() too.
 #
 # To make one: copy one of the files, and give the class and its 'name' new names. It is found by itself (press Reload
-# on the dashboard's Robot Tester card). How the choice is made is in interfaces/behaviourmanager.py.
+# on the dashboard's Robot Tester card). How the choice is made is in behaviourmanager.py.
 import inspect
 
 from loggerinterface import get_logger
