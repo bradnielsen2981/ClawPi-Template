@@ -45,6 +45,7 @@ function hide_dashboard()
     dashboard.style.display = "none";
     show_robot_parts(false);
     board_offline_alert.style.setProperty('display', 'none', 'important');
+    battery_low_alert.style.setProperty('display', 'none', 'important');
     stop_video_feed();
     end_hold();
     load_robot_button.style.display = "inline-flex";
@@ -518,7 +519,7 @@ run_stop_button.onclick = async function () { end_hold(); show_run_state(await p
 on_robot_hidden(function () { run_bar.hidden = true; });
 
 //---ROBOT STATE (from /sensor_data)-------------------------------------------------
-// Polled every second: keeps the cards in step with what is running, shows the motor board alert, and notices when the
+// Polled every second: keeps the cards in step with what is running, shows the motor board and battery alerts, and notices when the
 // robot has shut itself down. The Dashboard's Sensors card gets the same reply through sensor_hooks.
 var sensor_hooks = [];
 add_poller(poll_sensor_data, 1000);
@@ -532,6 +533,8 @@ async function poll_sensor_data()
             show_run_state(reply);
             // the board's readings have stopped (its ROS node is down)
             board_offline_alert.style.setProperty('display', reply.board_online === false ? 'flex' : 'none', 'important');
+            battery_low_alert.style.setProperty('display', reply.battery_low ? 'flex' : 'none', 'important');
+            if (reply.voltage != null) { battery_low_volts.textContent = reply.voltage.toFixed(1) + ' V'; }
             sensor_hooks.forEach(function (fn) { fn(reply); });
         }
         else if (robot_loaded == 1 && reply.shutdown_reason) { robot_shut_itself_down(reply.shutdown_reason); }

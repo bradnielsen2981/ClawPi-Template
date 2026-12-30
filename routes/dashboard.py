@@ -98,6 +98,7 @@ def sensor_data():
     imu = robot.get_imu_sensor(timeout=0) # timeout=0: use the latest reading, don't wait
     return jsonify({'loaded':True,
                     'voltage':robot.get_battery_voltage(timeout=0),
+                    'battery_low':robot.battery_low, # True: below LOW_BATTERY for a while (see clawpiinterface)
                     'board_online':robot.board_online(), # False: the motor board has gone quiet (see clawpiinterface)
                     'imu':imu and {'rpy':imu['rpy'], 'accel':imu['accel'], 'gyro':imu['gyro']},
                     'line':robot.LINE_FOLLOWER.get_line_data(), # sensors, on_line, position, junction

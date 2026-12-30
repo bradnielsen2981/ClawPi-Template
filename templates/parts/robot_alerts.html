@@ -12,6 +12,13 @@
         by itself in a few seconds; if not, reboot the robot.</div>
 </div>
 
+{# Shown while the battery is low (LOW_BATTERY in interfaces/clawpiinterface.py) #}
+<div id="battery_low_alert" class="alert alert-warning d-flex gap-2" role="alert" style="display:none !important">
+    <i class="fa-solid fa-battery-quarter mt-1"></i>
+    <div><strong>Battery low (<span id="battery_low_volts"></span>).</strong> Finish what you are doing, shut the robot
+        down and charge it.</div>
+</div>
+
 {# Shown at the bottom of the window while a task or routine is running, on pages without the Robot Tester card. It floats over the page, so nothing moves under
    a button that is being held down. Driving by hand pauses the run; only Resume carries on. #}
 <div id="run_bar" class="run-bar" role="status" hidden>

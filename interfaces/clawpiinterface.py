@@ -87,6 +87,9 @@ LCD_HEARTBEAT_TIMEOUT = 5.0   # emotion_to_lcd's heartbeat_timeout parameter
 LCD_HEARTBEAT_EVERY = 2.0     # seconds between "keep it on" calls
 LCD_TEXT_MAX_CHARS = 120      # emotion_to_lcd's text_max_chars parameter
 BATTERY_FILE = '/home/ubuntu/shared/battery.txt'  # written by the driver every 5 s
+LOW_BATTERY = 7.0             # volts (2 cell pack, 8.4 V full): warn when it stays below this...
+LOW_BATTERY_SECONDS = 10.0    # ...for this long, so a short dip while the motors work hard doesn't count
+BATTERY_OK = 7.2              # volts: the warning ends at this, higher so it doesn't flicker on and off
 
 # PWM servo IDs.
 CAMERA_TILT_SERVO_ID = 1
@@ -184,6 +187,8 @@ class ClawPi:
         self._events = {}
         self._received = {}  # time.monotonic() each topic's latest message arrived
         self._button_callbacks = []
+        self.battery_low = False         # see _on_battery()
+        self._battery_low_since = None   # time.monotonic() the voltage went below LOW_BATTERY
         self._servo_positions = {}  # last pulse sent to each servo
 
         # Publishers
@@ -205,7 +210,8 @@ class ClawPi:
         self._subscribe('imu_raw', Imu, IMU_RAW_TOPIC)
         self._subscribe('imu_rpy', Vector3Stamped, IMU_RPY_TOPIC)
         self._subscribe('odom', Odometry, ODOM_TOPIC)
-        self._subscribe('battery', UInt16, BATTERY_TOPIC, qos=10)
+        self._subscribe('battery', UInt16, BATTERY_TOPIC, qos=10,
+                        callback=self._on_battery)
         self._subscribe('button', ButtonState, BUTTON_TOPIC, qos=10,
                         callback=self._on_button)
 
@@ -892,6 +898,21 @@ class ClawPi:
         except (OSError, ValueError):
             pass
         return None
+
+    def _on_battery(self, msg):
+        """Keep self.battery_low up to date (the web pages show an alert while it is True) and log the changes."""
+        volts, now = msg.data / 1000.0, time.monotonic()
+        if volts >= LOW_BATTERY:
+            self._battery_low_since = None
+            if self.battery_low and volts >= BATTERY_OK:
+                self.battery_low = False
+                self.hardware_logger.info(f"Battery OK again: {volts:.2f} V")
+            return
+        if self._battery_low_since is None:
+            self._battery_low_since = now
+        if not self.battery_low and now - self._battery_low_since >= LOW_BATTERY_SECONDS:
+            self.battery_low = True
+            self.hardware_logger.warning(f"Battery low: {volts:.2f} V - charge it soon")
 
     def get_button(self, timeout=0.0):
         """Return the last button event as (button_id, state), or None.

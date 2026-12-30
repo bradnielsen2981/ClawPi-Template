@@ -6,7 +6,6 @@
 move_stop_button.onclick = async function () { end_hold(); show_run_state(await post('/stop', {})); };
 
 //---SENSORS CARD---------------------------------------------------------------------
-var LOW_VOLTAGE = 7.0; // volts, the chip turns red below this
 sensor_hooks.push(show_sensor_data); // robot_common.js polls /sensor_data
 
 function show_sensor_data(reply)
@@ -14,7 +13,7 @@ function show_sensor_data(reply)
     var v = reply.voltage;
     var offline = reply.board_online === false; // the board's readings have stopped, so the voltage is an old one
     sensor_voltage.textContent = v == null ? 'no reading' : v.toFixed(2) + ' V' + (offline ? ' (old)' : '');
-    sensor_voltage.className = 'data-chip' + (offline || (v != null && v < LOW_VOLTAGE) ? ' chip-low' : '');
+    sensor_voltage.className = 'data-chip' + (offline || reply.battery_low ? ' chip-low' : '');
 
     var imu = reply.imu;
     if (!imu) {

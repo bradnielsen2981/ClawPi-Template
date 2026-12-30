@@ -4,7 +4,8 @@ Logs the robot's health every 2 seconds to logs/health.log, to track down Wi-Fi 
 
 Each line: free memory, swap, the app's memory and thread count, CPU load, under-voltage flags, battery,
 Wi-Fi signal and retries, ping to the router and to the internet, and how long the app takes to answer
-/sensor_data (the dashboard's polling route). 'LOST' / 'NOAPP' mean no answer.
+/sensor_data (the dashboard's polling route). 'LOST' / 'NOAPP' mean no answer, 'LOGIN' that the app sent the login
+page instead (so there is no time for /sensor_data).
 
 Each start is a new session with a new health.log. The last one is moved to logs/previous/health_<date>_<time>.log, and
 the newest KEEP_SESSIONS (in interfaces/loggerinterface.py) are kept.
@@ -86,7 +87,12 @@ def app_process():
 def app_latency():
     started = time.monotonic()
     try:
-        urllib.request.urlopen(APP_URL, timeout=3).read()
+        # The header lets this in without logging in (is_health_log() in app.py)
+        request = urllib.request.Request(APP_URL, headers={'X-Health-Log': '1'})
+        with urllib.request.urlopen(request, timeout=3) as reply:
+            reply.read()
+            if reply.url != APP_URL:
+                return 'LOGIN'
         return f"{(time.monotonic() - started) * 1000:.0f}"
     except Exception:
         return 'NOAPP'

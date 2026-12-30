@@ -46,6 +46,11 @@ ACTIVE_USER = {'token': None, 'last_seen': 0}
 ACTIVE_USER_LOCK = threading.Lock()
 PUBLIC_ROUTES = ('login', 'logout', 'static') # the only pages that work without logging in
 
+# healthlog.py times /sensor_data without logging in. Only that one read-only route, and only from the robot itself.
+def is_health_log():
+    return (request.endpoint == 'dashboard.sensor_data' and request.remote_addr == '127.0.0.1'
+            and 'X-Health-Log' in request.headers)
+
 def someone_else_logged_in():
     timeout = CONFIG.get('general.login_timeout', LOGIN_TIMEOUT)
     return ACTIVE_USER['token'] is not None and time.time() - ACTIVE_USER['last_seen'] < timeout
@@ -53,7 +58,7 @@ def someone_else_logged_in():
 # Runs before every request (in every route file): only the logged in browser can use the app
 @app.before_request
 def check_active_user():
-    if request.endpoint in PUBLIC_ROUTES:
+    if request.endpoint in PUBLIC_ROUTES or is_health_log():
         return
     with ACTIVE_USER_LOCK:
         is_active = 'token' in session and session['token'] == ACTIVE_USER['token'] and someone_else_logged_in()
