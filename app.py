@@ -21,7 +21,8 @@ import logging, time, sys, os, signal, threading, uuid
 
 #---SETUP LOGGING------------------------------------------------------
 # Each interface logs to its own file in the logs folder (see interfaces/loggerinterface.py):
-# flask.log, robot.log, camera.log, map.log, database.log ... Each file is emptied when the app starts.
+# flask.log, robot.log, camera.log, map.log, database.log ... When the app starts, the last session's files are
+# moved to logs/previous, which keeps the last few sessions.
 # This comes first, so everything made below logs to the right place.
 LOGGING = True              # False turns off ALL logging (every log file and the terminal warnings)
 LOG_LEVEL = logging.INFO    # logging.DEBUG also logs every SQL query and LLM network step (lots of SD card writes); logging.WARNING only problems

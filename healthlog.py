@@ -6,6 +6,9 @@ Each line: free memory, swap, the app's memory and thread count, CPU load, under
 Wi-Fi signal and retries, ping to the router and to the internet, and how long the app takes to answer
 /sensor_data (the dashboard's polling route). 'LOST' / 'NOAPP' mean no answer.
 
+Each start is a new session with a new health.log. The last one is moved to logs/previous/health_<date>_<time>.log, and
+the newest KEEP_SESSIONS (in interfaces/loggerinterface.py) are kept.
+
 Run it in the background so it outlives the terminal:
     setsid nohup python3 healthlog.py 6 > /dev/null 2>&1 &      (6 = hours to run, default 6)
 """
@@ -18,6 +21,8 @@ import subprocess
 import sys
 import time
 import urllib.request
+
+from interfaces.loggerinterface import keep_last_health_log
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOG_FILE = os.path.join(HERE, 'logs', 'health.log')
@@ -99,6 +104,7 @@ def main():
     hours = float(sys.argv[1]) if len(sys.argv) > 1 else 6.0
     end = time.time() + hours * 3600
     os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
+    keep_last_health_log()
     with open(LOG_FILE, 'a', buffering=1) as log:
         log.write(f"--- health log started {time.strftime('%Y-%m-%d %H:%M:%S')} for {hours:g} h ---\n")
         while time.time() < end:
